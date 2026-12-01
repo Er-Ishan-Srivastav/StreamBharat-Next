@@ -82,6 +82,16 @@ class StreamingMetricsListener(StreamingQueryListener):
         self._spark_session = spark
         self.bootstrap_servers = bootstrap_servers
         self.output_path = output_path
+        self._callback_condition = threading.Condition()
+        self._accepting_callbacks = True
+        self._active_callbacks = 0
+
+    def close(self) -> None:
+        """Reject new callbacks and wait for active metric writes to finish."""
+        with self._callback_condition:
+            self._accepting_callbacks = False
+            while self._active_callbacks:
+                self._callback_condition.wait()
 
         self._callback_condition = threading.Condition()
         self._accepting_callbacks = True

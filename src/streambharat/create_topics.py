@@ -5,6 +5,7 @@ import argparse
 import os
 
 TOPICS = {
+    # Seven canonical OTT source feeds.
     "ott.player.events": 6,
     "ott.billing.subscr": 3,
     "ott.billing.settle": 3,
@@ -12,6 +13,7 @@ TOPICS = {
     "ott.app.ratings": 1,
     "ott.ads.breaks": 3,
     "ott.ads.impressions": 3,
+    # Isolated Q17/Q18 live demo feeds remain separate from source-system feeds.
     "ott.live.plays": 6,
     "ott.live.ads": 6,
     "ott.dlq": 1,

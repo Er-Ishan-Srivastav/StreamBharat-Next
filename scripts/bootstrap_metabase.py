@@ -133,6 +133,41 @@ def parse_dashboard_spec(path: Path):
     return dashboards
 
 
+def build_card_payload(question, database_id, collection_id, card_name):
+    """Build the saved-question payload used for creates and in-place updates."""
+    return {
+        "name": card_name,
+        "description": f"Managed from {QUESTIONS_FILE.as_posix()}",
+        "display": "table",
+        "visualization_settings": {},
+        "dataset_query": {
+            "database": database_id,
+            "type": "native",
+            "native": {
+                "query": question["sql"],
+                "template-tags": {},
+            },
+        },
+        "collection_id": collection_id,
+        "type": "question",
+    }
+
+
+def default_dashcard_layout(index: int, width: int = 12, height: int = 6):
+    """Lay out cards on Metabase's 24-column grid without overflowing."""
+    if width < 1 or width > 24:
+        raise ValueError("Dashcard width must be between 1 and 24")
+    if height < 1:
+        raise ValueError("Dashcard height must be positive")
+    per_row = max(1, 24 // width)
+    return {
+        "row": (index // per_row) * height,
+        "col": (index % per_row) * width,
+        "size_x": width,
+        "size_y": height,
+    }
+
+
 def main():
     api = MetabaseAPI(BASE_URL)
     api.wait_until_ready()
@@ -205,60 +240,75 @@ def main():
         dashboard_id = dashboard["id"]
         details = api.request("GET", f"/api/dashboard/{dashboard_id}")
         dashcards = list(details.get("dashcards", []))
-        present_card_ids = {item.get("card_id") for item in dashcards}
-        new_dashcards = []
+        dashcards_by_card_id = {
+            item.get("card_id"): item
+            for item in dashcards
+            if item.get("card_id") is not None
+        }
+        next_dashcards = []
 
         for index, question in enumerate(dashboard_spec["questions"]):
             card_name = f"{dashboard_name} — {question['name']}"
             card = cards_by_name.get(card_name)
+            card_payload = build_card_payload(
+                question, database_id, collection_id, card_name
+            )
             if card is None:
-                card = api.request(
-                    "POST",
-                    "/api/card",
-                    {
-                        "name": card_name,
-                        "description": f"Auto-provisioned from {QUESTIONS_FILE.as_posix()}",
-                        "display": "table",
-                        "visualization_settings": {},
-                        "dataset_query": {
-                            "database": database_id,
-                            "type": "native",
-                            "native": {
-                                "query": question["sql"],
-                                "template-tags": {},
-                            },
-                        },
-                        "collection_id": collection_id,
-                        "type": "question",
-                    },
-                )
-                cards_by_name[card_name] = card
+                card = api.request("POST", "/api/card", card_payload)
                 print(f"Created question: {card_name}")
-            card_id = card["id"]
-            if card_id not in present_card_ids:
-                row = (len(dashcards) + len(new_dashcards)) // 2 * 5
-                col = ((len(dashcards) + len(new_dashcards)) % 2) * 12
-                new_dashcards.append({
-                    "id": -1 - len(new_dashcards),
-                    "card_id": card_id,
-                    "row": row,
-                    "col": col,
-                    "size_x": 12,
-                    "size_y": 5,
+            else:
+                # Keep the existing card ID and refresh its native SQL/settings.
+                api.request("PUT", f"/api/card/{card['id']}", card_payload)
+                print(f"Updated question: {card_name}")
+            cards_by_name[card_name] = card
+
+            existing = dashcards_by_card_id.get(card["id"])
+            if existing:
+                dashcard = {
+                    "id": existing["id"],
+                    "card_id": card["id"],
+                    "row": existing.get("row", 0),
+                    "col": existing.get("col", 0),
+                    "size_x": existing.get("size_x", 12),
+                    "size_y": existing.get("size_y", 6),
+                    "parameter_mappings": existing.get("parameter_mappings", []),
+                    "visualization_settings": existing.get("visualization_settings", {}),
+                    "series": existing.get("series", []),
+                }
+            else:
+                dashcard = {
+                    "id": -1 - index,
+                    "card_id": card["id"],
+                    **default_dashcard_layout(index),
                     "parameter_mappings": [],
                     "visualization_settings": {},
                     "series": [],
+                }
+            next_dashcards.append(dashcard)
+
+        # Retain unrelated cards already placed on this dashboard.
+        managed_ids = {item["card_id"] for item in next_dashcards}
+        for existing in dashcards:
+            if existing.get("card_id") not in managed_ids:
+                next_dashcards.append({
+                    "id": existing["id"],
+                    "card_id": existing.get("card_id"),
+                    "row": existing.get("row", 0),
+                    "col": existing.get("col", 0),
+                    "size_x": existing.get("size_x", 12),
+                    "size_y": existing.get("size_y", 6),
+                    "parameter_mappings": existing.get("parameter_mappings", []),
+                    "visualization_settings": existing.get("visualization_settings", {}),
+                    "series": existing.get("series", []),
                 })
 
-        if new_dashcards:
-            payload = {
-                "name": dashboard_name,
-                "description": f"StreamBharat {dashboard_name} dashboard.",
-                "collection_id": collection_id,
-                "parameters": details.get("parameters", []),
-                "dashcards": dashcards + new_dashcards,
-            }
-            api.request("PUT", f"/api/dashboard/{dashboard_id}", payload)
+        api.request("PUT", f"/api/dashboard/{dashboard_id}", {
+            "name": dashboard_name,
+            "description": f"StreamBharat {dashboard_name} dashboard.",
+            "collection_id": collection_id,
+            "parameters": details.get("parameters", []),
+            "dashcards": next_dashcards,
+        })
         print(
             f"Dashboard ready: {dashboard_name} "
             f"http://localhost:3000/dashboard/{dashboard_id}"
