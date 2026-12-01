@@ -56,3 +56,10 @@ script creates the initial administrator, warehouse connection, collection,
 saved SQL questions and three dashboards. Cards start as tables for reliable
 inspection; charts and filters can be refined after the first data load. No
 sample data or screenshots are presented as if they were measured output.
+
+## Current implementation status — 1 December 2026
+
+The repository has three Metabase dashboard definitions and 20 saved SQL questions; the 20 warehouse SQL questions were executed successfully in the prior local BI verification. The bootstrap now refreshes managed cards in place and lays them out on the 24-column grid. It still creates cards with \`display: table\` and empty visualization settings. The companion \`scripts/refine_metabase_visuals.py\` is present, but the polished chart/filter experience has not yet been runtime-verified and signed off.
+
+**Remaining dashboard work:** apply and validate the visualization refinement, add functional dashboard filters and drill-through/cross-filtering, confirm the operational cards point to populated live metrics, and capture screenshots from the actual Metabase instance. Do not describe the current dashboard set as a completed live BI experience until those checks pass.
+

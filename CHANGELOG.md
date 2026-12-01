@@ -9,6 +9,17 @@ This changelog records repository-level milestones. It is not a claim that every
 - Expanded contributor guidance and pull-request acceptance checks.
 - Clarified the current validation boundary and operational limitations.
 
+
+## 2026-12-01 — integrated implementation and local runtime hardening
+
+- Merged the evaluator-ready implementation into the canonical \`StreamBharat-Next/main\` branch; removed the merged implementation branch and retained a single canonical branch.
+- Added the deterministic seven-feed live producer with configurable rate, duration, seed, dry-run output and controlled disruption profiles.
+- Hardened Structured Streaming metrics callback shutdown so in-flight writes drain before listener detachment; added regression coverage and timezone-offset timestamp parsing.
+- Improved Metabase bootstrap updates to refresh managed SQL cards in place, retain card IDs and preserve valid dashboard layout; dashboard visual refinement remains a separate acceptance task.
+- Passed a local synthetic Hybrid Data Lab integration run covering 34,087 events, 22 Kafka partition reconciliations, 14 required Delta output contracts and 12 PostgreSQL serving tables.
+- Rebuilt the isolated eight-service Docker profile with persistent \`unless-stopped\` restart policies and JupyterLab 4.6.6; verified Kafka, PostgreSQL, Spark and workspace dependency consistency.
+- Recorded remaining gates for live-stream end-to-end validation, Metabase visual/filter polish, original course-data Q1–Q20 acceptance, benchmarks, Airflow, resilience and cloud deployment.
+
 ## 1.0.0 — local Kafka and BI integration baseline
 
 - Integrated the Kafka-based ETL extension with source replay, topic contracts, Bronze/DLQ processing and retained-offset reconciliation.

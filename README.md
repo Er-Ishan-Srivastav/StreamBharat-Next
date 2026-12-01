@@ -1,342 +1,224 @@
-# StreamBharat
-### OTT data engineering · lakehouse analytics · event-driven BI
+# StreamBharat-Next
+### OTT data engineering · Kafka · Spark · Delta Lake · PostgreSQL · Metabase
 
-[![Python tests](https://github.com/Er-Ishan-Srivastav/StreamBharat/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Er-Ishan-Srivastav/StreamBharat/actions/workflows/tests.yml)
-[![Kafka ETL validation](https://github.com/Er-Ishan-Srivastav/StreamBharat/actions/workflows/streambharat-kafka-etl.yml/badge.svg?branch=main)](https://github.com/Er-Ishan-Srivastav/StreamBharat/actions/workflows/streambharat-kafka-etl.yml)
+[![Python tests](https://github.com/Er-Ishan-Srivastav/StreamBharat-Next/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Er-Ishan-Srivastav/StreamBharat-Next/actions/workflows/tests.yml)
+[![Kafka ETL validation](https://github.com/Er-Ishan-Srivastav/StreamBharat-Next/actions/workflows/streambharat-kafka-etl.yml/badge.svg?branch=main)](https://github.com/Er-Ishan-Srivastav/StreamBharat-Next/actions/workflows/streambharat-kafka-etl.yml)
 ![Python 3.10–3.11](https://img.shields.io/badge/Python-3.10%20%E2%80%93%203.11-3776AB?logo=python&logoColor=white)
-![PySpark 3.5.3](https://img.shields.io/badge/Apache%20Spark-3.5.3-E25A1C?logo=apachespark&logoColor=white)
+![Apache Spark 3.5.3](https://img.shields.io/badge/Apache%20Spark-3.5.3-E25A1C?logo=apachespark&logoColor=white)
 ![Delta Lake 3.2.1](https://img.shields.io/badge/Delta%20Lake-3.2.1-00A1E0)
-![Kafka 3.8](https://img.shields.io/badge/Apache%20Kafka-3.8-231F20?logo=apachekafka&logoColor=white)
+![Apache Kafka 3.8](https://img.shields.io/badge/Apache%20Kafka-3.8-231F20?logo=apachekafka&logoColor=white)
 ![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 
-**StreamBharat turns fragmented OTT activity data into reliable analytical datasets and business-facing insight.** It combines a PySpark/Delta Lake workbook implementation with a Kafka-based ingestion extension and a PostgreSQL/Metabase serving layer.
+**StreamBharat-Next is a local OTT analytics and data-engineering platform.** It ingests heterogeneous playback, subscriber, settlement, search, rating, advertising and CDN data; validates and transforms it through a Bronze/Silver/Gold lakehouse; publishes analytical serving tables to PostgreSQL; and exposes business and operational questions through Metabase.
 
-> **Project boundary:** This repository contains the original Q1–Q20 OTT analytics work and a Kafka ETL / local BI extension. The compact synthetic Kafka-to-BI vertical slice has prior local acceptance evidence. The original course dataset is unavailable and is not a required dependency for the new Hybrid Data Lab. The new public-source adapters and dataset factory are implemented on the `feature/hybrid-dataset-factory` branch; they still require a clean runtime and end-to-end acceptance. Full Q1–Q20 compatibility and production deployment are not claimed.
-
+> **Current status (1 December 2026):** the synthetic hybrid batch path has passed a local 34,087-event acceptance run. The Docker stack and Jupyter image are operational. The repository includes a seven-feed live producer and streaming/monitoring components, but the continuous live path, full course-data Q1–Q20 run, finished interactive BI experience, scale benchmarks and production deployment are still separate acceptance milestones. See [the current implementation baseline](docs/implementation-baseline-2026-12-01.md).
 
 ![StreamBharat platform architecture](docs/assets/streambharat-platform.svg)
 
 ---
 
-## The problem this project addresses
+## What the platform is designed to answer
 
-An OTT service does not operate from one tidy table. Playback events, subscriptions, payment settlements, content metadata, search behaviour, advertising delivery and CDN logs arrive in different formats, at different times, and with different quality problems.
-
-StreamBharat builds the data foundation needed to answer questions such as:
-
-- What are viewers actually watching, and how much of it do they complete?
+- What are viewers watching, and how much content do they complete?
 - Which titles, languages, regions and search terms are performing well?
-- Which subscription events reconcile to successful gateway settlements?
-- Are ad breaks being filled and impressions being delivered within campaign limits?
-- How should subscription revenue be allocated to content partners?
-- Which users may be at risk of churn, and which titles could be recommended?
-- Can invalid events, delayed arrivals and source-to-lakehouse gaps be identified rather than silently lost?
+- Which subscription events reconcile to successful payment settlements?
+- Are ad breaks filled and impressions delivered within campaign limits?
+- How should subscription revenue be reconciled and allocated to content partners?
+- Which CDN routes drive egress and cost?
+- Can invalid events, late arrivals, duplicate events and source-to-lakehouse gaps be detected instead of silently lost?
 
-The output is a set of reusable facts, aggregates, model outputs and warehouse tables—not just a collection of one-off Spark scripts.
+The project has two related tracks:
 
-## What the platform delivers
+1. **Workbook analytics:** the original Q1–Q20 PySpark/Delta Lake implementation and associated batch/streaming modules. The original course dataset is external and is not included in Git.
+2. **Hybrid Data Lab and Kafka integration:** a reproducible source factory combining public catalogue metadata where available with explicitly synthetic OTT activity, then processing seven Kafka feeds through Delta Lake and PostgreSQL.
 
-| Business capability | What StreamBharat implements | Workbook questions |
+Synthetic user, playback, subscription, settlement, advertising and CDN data are scenario data. They are not real customer events and are not claimed to reproduce the missing course archive.
+
+## Implemented and verified
+
+| Capability | Implemented | Evidence and current boundary |
 |---|---|---|
-| **Content intelligence** | Flatten nested catalogue data, preserve title/episode relationships, track content and licence history, analyse search gaps and rank titles by audience. | Q1, Q7, Q8, Q10 |
-| **Playback and engagement** | Clean duplicate events, correct unreliable device clocks, ingest incrementally, construct viewing sessions and calculate watch-time and active-user metrics. | Q2, Q4, Q5, Q9 |
-| **Subscriber and revenue analytics** | Derive subscription lifecycle periods, apply payment-failure grace rules, calculate cohorts and MRR movement, reconcile settlements and allocate partner royalties. | Q6, Q11, Q15 |
-| **Advertising measurement** | Match ad breaks to impressions, calculate delivery/fill and campaign performance, inspect frequency-cap violations and model live pacing. | Q13, Q18 |
-| **Platform operations** | Standardise multiple CDN log formats, report regional egress/cost and compare Spark skew/AQE/salting strategies. | Q3, Q14 |
-| **Personalisation and retention** | Build implicit-feedback recommendations with Spark MLlib ALS and a time-aware churn classifier with prioritised risk scores. | Q16, Q20 |
-| **Trust and governance** | Quarantine invalid records, enforce kids-safety and data-quality rules, and compare recomputed metrics with published references. | Q19 |
-| **Near-real-time insight** | Calculate event-time trending windows and growth against a historical baseline. | Q17 |
+| Hybrid data factory | Synthetic catalogue/activity factory, source manifest/checksums, preflight, optional Wikidata catalogue and Wikimedia pageview sidecar | Source preparation and the 34,087-event integration dataset passed local preflight. Public pageviews are a separate sampling signal, not OTT viewing metrics. |
+| Seven-feed Kafka contracts | Player, subscription, settlement, search, ratings, ad-break and impression feeds | All seven feeds were replayed in the accepted batch run. |
+| Bronze and DLQ | Append-only Bronze ingestion, validation/routing and offset reconciliation | Bronze counts matched source counts; a prior compact demo also exercised two invalid records through the DLQ. |
+| Silver and Gold | Player-event cleaning/device-clock handling, subscription SCD2, engagement, sessions, drop-off, ad delivery/campaign, finance/royalties and CDN analytics | Required Delta contracts and PostgreSQL serving outputs were verified for the integration run. |
+| PostgreSQL serving | Staging/upsert publishing and dashboard-ready tables/views | 12 serving tables were populated and verified. |
+| Metabase bootstrap | Three dashboard definitions and 20 saved SQL questions; bootstrap refreshes managed SQL cards and uses a bounded 24-column layout | The 20 warehouse questions executed successfully in the prior local BI verification. Cards still default to tables; visual refinement and interactive filters need a separate UI acceptance. |
+| Live feed generator | Deterministic seven-feed synthetic producer with configurable rate, duration, seed, dry-run JSONL output and optional disruption injection | Producer contract tests are included. Publishing continuously through the full stream-processing and BI path has not yet been accepted end-to-end. |
+| Streaming metrics lifecycle | Callback tracking/drain, listener detachment and timezone-aware timestamp parsing | Regression tests cover listener shutdown behaviour. A populated live metrics sink and long-running operational acceptance remain outstanding. |
+| Local runtime | Docker Compose, Kafka KRaft, Spark master/worker, workspace, PostgreSQL, Metabase and Metabase PostgreSQL | The isolated \`sbnext\` stack was restarted and checked with all eight containers running. |
+| CI and tests | Python test workflow and Kafka ETL workflow | 95 local tests passed; both GitHub Actions checks passed for the merged implementation PR. |
 
-The Kafka extension adds source-topic replay, append-only Bronze ingestion, DLQ routing, offset reconciliation, Silver/Gold transformations, warehouse upserts and a dashboard-ready serving layer. See the [solution overview](docs/solution-overview.md) for the full capability map and implementation boundaries.
+### Latest hybrid batch acceptance
 
-## Architecture at a glance
+The integration source set was generated for **1–10 November 2026** using synthetic activity and a fixed seed. The run processed the following seven source feeds:
 
-### 1. Workbook / lakehouse analytics track
-
-The original coursework track uses the supplied file dataset, PySpark, Delta Lake and Spark MLlib. Q17 and Q18 are separate long-running Structured Streaming jobs driven by the supplied simulator; they are not part of the finite batch orchestrator.
-
-~~~mermaid
-flowchart LR
-    SRC["OTT source files<br/>JSON · JSONL · CSV · CDN logs"] --> ING["Schema-aware ingestion<br/>batch + incremental"]
-    ING --> BR["BRONZE<br/>source-aligned records"]
-    BR --> SI["SILVER<br/>clean · typed · deduplicated"]
-    SI --> GO["GOLD<br/>business facts + aggregates"]
-    GO --> BI["Business reporting"]
-    GO --> ML["ALS recommendations<br/>Churn scoring"]
-    SRC --> Q["Quality + reconciliation"]
-    BR --> Q
-    SI --> Q
-    GO --> Q
-    Q --> OUT["Exceptions · gates · audit outputs"]
-    SIM["Simulator files"] --> RT["Q17 trending<br/>Q18 ad pacing"]
-    RT --> GO
-~~~
-
-### 2. Kafka ETL / local BI extension
-
-The extension introduces event replay and topic contracts, a Spark-based Bronze/DLQ path, and a PostgreSQL warehouse queried by Metabase. Airflow is an optional orchestration layer.
-
-~~~mermaid
-flowchart LR
-    FEEDS["Seven source feeds"] --> REPLAY["Replay producer"]
-    REPLAY --> KAFKA[("Kafka · KRaft<br/>13 topic contracts")]
-    KAFKA --> BRONZE["Spark Bronze consumers"]
-    KAFKA --> VALIDATE["Source validation"]
-    VALIDATE --> DLQ[("Delta DLQ<br/>+ ott.dlq")]
-    BRONZE --> DELTA[("Delta Lake")]
-    DELTA --> SILVER["Silver conformance"]
-    SILVER --> GOLD["Gold analytics"]
-    GOLD --> PG[("PostgreSQL · ottdw")]
-    PG --> MB["Metabase<br/>3 dashboards"]
-    AIRFLOW["Airflow · optional"] -. "orchestrates batch DAG" .-> REPLAY
-    AIRFLOW -.-> BRONZE
-~~~
-
-These diagrams show the logical platform. They do not imply that every optional live stream or every coursework workload has passed end-to-end runtime acceptance.
-
-## Technology
-
-| Layer | Technology | Role |
-|---|---|---|
-| Processing | Python 3.10/3.11, PySpark 3.5.3, Java 17 | Batch transformations, Structured Streaming and MLlib |
-| Lakehouse | Delta Lake 3.2.1 | Transactional Bronze, Silver and Gold datasets |
-| Event transport | Apache Kafka 3.8, KRaft mode | Source replay, topic contracts, DLQ and live-feed interfaces |
-| Orchestration | Apache Airflow 2.10.4 (optional) | Date-aware full-refresh and scheduled DAG |
-| Warehouse | PostgreSQL 16 | Query-ready serving tables and views |
-| BI | Metabase 0.64.1 | Saved SQL questions and business/operations dashboards |
-| Runtime | Docker Compose, JupyterLab | Reproducible local development environment |
-| Quality | pytest, GitHub Actions | Business-rule tests, Spark contracts, SQL and configuration checks |
-
-## Verified acceptance snapshot
-
-Evidence recorded on **27 November 2026** for a **20-user synthetic run**, with business date **15 October 2026**. The source inputs were isolated under **data/demo/raw/**; the supplied course dataset under **data/raw/** was not processed.
-
-| Evidence | Observed result |
+| Feed | Source / Bronze records |
 |---|---:|
-| Core infrastructure smoke checks | 5 / 5 passed |
-| Source records written to Bronze across seven feeds | 241 |
-| Deliberately invalid records routed to DLQ | 2 |
-| Kafka topic-partition offset reconciliation | 22 / 22 reconciled; zero count delta |
-| Required Delta output contracts | 22 met minimum row-count checks |
-| PostgreSQL serving tables | 12 populated and verified |
-| Committed warehouse SQL questions | 20 / 20 executed |
-| Metabase dashboards | 3 verified |
-| Metabase saved questions | 20 verified |
-| Local pytest suite | 77 passed |
-| GitHub Actions | [Kafka ETL main run #448 passed](https://github.com/Er-Ishan-Srivastav/StreamBharat/actions/runs/45998583861); [Python PR run #852 passed](https://github.com/Er-Ishan-Srivastav/StreamBharat/actions/runs/45998189980); [main run #853 hit a Delta JAR resolution error](https://github.com/Er-Ishan-Srivastav/StreamBharat/actions/runs/45998583881), with a bootstrap fix under review here |
+| Player events | 29,149 |
+| Subscription events | 500 |
+| Billing settlements | 326 |
+| App search | 979 |
+| App ratings | 1,347 |
+| Ad breaks | 996 |
+| Ad impressions | 790 |
+| **Total** | **34,087** |
 
-**How to interpret this result:** the local run was completed by resuming and verifying stages individually after fixing runtime issues. It was not a clean, one-shot acceptance of the corrected runner on a fresh isolated set of Kafka topics, checkpoints and volumes. Do not replay the same synthetic date into an already-populated stack as an ordinary retry. The [dated validation record](docs/project-status-and-validation.md) contains the source counts, output counts, issue history and limits of the evidence.
+Acceptance evidence:
 
-## Hybrid Data Lab — reproduce the source data without the course archive
+- **34,087 / 34,087** source records reconciled to Bronze.
+- **22 / 22** Kafka topic partitions reconciled, with zero count delta.
+- **14** required Delta output contracts passed.
+- **12** PostgreSQL serving tables were populated and verified.
+- Representative Gold outputs included 3,351 daily watch-time rows, 3,333 viewing sessions, 1,261 content-drop-off rows, 996 ad-delivery rows, 326 revenue-reconciliation rows, 8 quarterly royalty rows and 156 CDN daily aggregates.
+- The CDN branch processed 25,816 request records and produced 8,904 hourly aggregates.
+- The integration input contained no invalid rows, so a populated DLQ Delta output is not claimed for this particular run.
+- \`published_metrics.csv\` is intentionally header-only; no authentic external board/published-metric baseline was available for variance reconciliation.
 
-The original course archive is unavailable. The new Hybrid Data Lab builds a fresh source set from a **CC0 Wikidata film catalogue** and clearly labelled synthetic OTT activity. It also downloads Wikimedia article pageviews as a separate public-interest signal; those pageviews are **not** OTT viewing metrics.
+These figures describe a **local synthetic integration acceptance**, not a run on the original course dataset, real OTT traffic or a production deployment. Full source counts, run boundaries and remaining validation gates are recorded in the [implementation baseline](docs/implementation-baseline-2026-12-01.md).
 
-Start with the [Hybrid Data Lab guide](docs/hybrid-data-lab.md). The factory, source fetchers and dedicated preflight are separate from the compact Kafka demo generator.
+## Architecture
 
-~~~bash
-# Start the local services from the repository root.
-bash scripts/start_local_stack.sh
+\`\`\`mermaid
+flowchart LR
+    F[Seven synthetic/source feeds] --> K[Kafka topics]
+    K --> B[Bronze ingestion]
+    K --> D[Validation and DLQ]
+    B --> S[Silver conformance]
+    S --> G[Gold analytics]
+    G --> P[(PostgreSQL ottdw)]
+    P --> M[Metabase]
+    H[Hybrid Data Factory] --> F
+    L[Live seven-feed producer] --> K
+    Q[Structured Streaming jobs] --> S
+    Q --> G
+\`\`\`
 
-# Prepare the catalogue, optional external signal, and synthetic OTT source files.
-docker compose -f docker-compose.kafka.yml exec workspace \
-  bash scripts/prepare_hybrid_dataset.sh
+The architecture contains both finite batch and continuous-streaming components. A producer or stream job existing in the repository does not, by itself, establish a complete live end-to-end deployment. The [Kafka platform architecture](docs/architecture-kafka-platform.md) and [Hybrid Data Lab guide](docs/hybrid-data-lab.md) describe the data contracts and execution boundaries.
 
-# Replay and process the dataset through Kafka, Delta, PostgreSQL and Metabase.
-docker compose -f docker-compose.kafka.yml exec workspace \
-  bash scripts/run_hybrid_pipeline.sh
-~~~
-The factory output is **not** the original coursework dataset. Its public layer contains film metadata and a prior-period Wikipedia attention signal; user activity, playback, partner assignments, subscription events, advertising, regional licences and CDN logs are generated scenario data. Pageviews only act as an optional sampling prior for synthetic playback titles and are never counted as OTT plays or watch time. The existing `scripts/generate_demo_data.py` and `scripts/run_synthetic_demo.sh` still serve the compact previously exercised Kafka fixture.
+## Local development — validated Docker profile
 
-The new factory's tests and the generated source set must pass before claiming it is accepted. The old demo's recorded row counts and test results do not validate the new factory.
+The currently validated isolated local topology is \`docker-compose.rebuild.yml\`, using Compose project name \`sbnext\`. It is deliberately distinct from the older \`docker-compose.kafka.yml\` profile used by some legacy helper scripts. Do not mix the two profiles' project names, ports or persistent volumes.
 
-## Quick start — local synthetic demonstration
+### Start the stack
 
-### Prerequisites
+\`\`\`bash
+git clone https://github.com/Er-Ishan-Srivastav/StreamBharat-Next.git
+cd StreamBharat-Next
 
-- Docker Desktop with the WSL2 backend, or a working Docker Engine + Compose plugin.
-- WSL2 Ubuntu is the documented development environment.
-- At least 8 GiB of memory available to Docker is recommended; the preflight also reports disk headroom and port conflicts.
-- The supplied course dataset is **not** required for the synthetic demonstration.
-
-### 1. Clone and configure
-
-~~~bash
-git clone https://github.com/Er-Ishan-Srivastav/StreamBharat.git
-cd StreamBharat
-
-# Create local configuration only when it does not already exist.
 [ -f .env ] || cp .env.example .env
+# Edit .env and replace development-only credentials.
 
-# Edit .env and replace development passwords/tokens with local values.
-nano .env
+docker compose -p sbnext -f docker-compose.rebuild.yml config --quiet
+docker compose -p sbnext -f docker-compose.rebuild.yml up -d --build
+docker compose -p sbnext -f docker-compose.rebuild.yml ps
+\`\`\`
 
-python3 scripts/check_local_environment.py
-~~~
+### Service endpoints
 
-Never commit **.env**, credentials, raw source files, generated data, Delta tables or checkpoints.
+| Service | Local address | Purpose |
+|---|---|---|
+| Kafka broker | \`localhost:9092\` | Event transport |
+| Kafka UI | [localhost:8080](http://localhost:8080) | Topic and message inspection |
+| Metabase | [localhost:3000](http://localhost:3000) | Dashboards and saved questions |
+| Spark master UI | [localhost:8082](http://localhost:8082) | Master and worker status |
+| Spark worker UI | [localhost:8083](http://localhost:8083) | Worker resources |
+| Spark application UI | [localhost:4040](http://localhost:4040) | Active application details |
+| JupyterLab | [localhost:8888](http://localhost:8888) | Interactive workspace |
+| PostgreSQL | \`localhost:5433\` | Database \`ottdw\`, schema \`ottdw\` |
 
-### 2. Start the core services
+The validated image uses Spark 3.5.3 and JupyterLab 4.6.6. The workspace's HTTPX version is 0.29.0 and \`python3 -m pip check\` passed. All eight services have \`restart: unless-stopped\` in the Compose definition. Kafka, PostgreSQL and Metabase state is held in named volumes.
 
-~~~bash
-bash scripts/start_local_stack.sh
-~~~
+### Validate the environment
 
-The initializer validates Docker/Compose, resource headroom, Compose configuration and ports; builds and starts Kafka, Spark master/worker, the workspace, PostgreSQL and Metabase; creates/verifies the 13 Kafka topic contracts; applies warehouse DDL/views; runs infrastructure smoke checks; and provisions the Metabase connection, saved questions and dashboards.
-
-Airflow is deliberately optional so the core stack can run on a memory-constrained developer machine.
-
-### 3. Run the synthetic pipeline
-
-Run this only in a fresh/isolated demo environment, or after following a deliberate state-reset procedure. Kafka offsets, checkpoints, Delta tables and PostgreSQL volumes persist across container restarts.
-
-~~~bash
-docker compose -f docker-compose.kafka.yml exec -T workspace \
-  bash scripts/run_synthetic_demo.sh 2026-10-15 5
-~~~
-
-The 14-stage runner generates isolated inputs under **data/demo/raw/**, replays seven source feeds, ingests Bronze, routes invalid records to the DLQ, reconciles offsets, builds Silver and Gold data products, publishes to PostgreSQL, validates warehouse SQL and provisions/verifies Metabase. The seven DLQ topic validations run sequentially because they share one Delta target.
-
-For the current accepted run, see the [demo runbook](docs/demo-runbook.md). The corrected one-command wrapper still needs a clean fresh-environment acceptance before it can be described as independently proven end-to-end.
-
-### 4. Verify results
-
-~~~bash
-# Local automated tests
-docker compose -f docker-compose.kafka.yml exec -T workspace \
+\`\`\`bash
+# Run the test suite inside the project workspace.
+docker compose -p sbnext -f docker-compose.rebuild.yml exec -T workspace \
   python3 -m pytest -q
 
-# Output contracts (use the same date/user count as the demo)
-docker compose -f docker-compose.kafka.yml exec -T workspace \
-  python3 scripts/verify_demo_outputs.py \
-  --users 5 --demo-date 2026-10-15 \
-  --report-path logs/synthetic_demo/verification.json
+# Confirm the Spark master and registered worker.
+curl -fsS http://localhost:8082/json/
 
-# Execute all committed dashboard SQL questions
-docker compose -f docker-compose.kafka.yml exec -T workspace \
-  python3 scripts/verify_warehouse_sql.py
+# Inspect service status.
+docker compose -p sbnext -f docker-compose.rebuild.yml ps
 
-# Verify Metabase warehouse, dashboards and saved questions
-docker compose -f docker-compose.kafka.yml exec -T workspace \
-  python3 scripts/verify_metabase.py
-~~~
+# Stop services without deleting their persistent volumes.
+docker compose -p sbnext -f docker-compose.rebuild.yml stop
+\`\`\`
 
-### 5. Open the local services
+For a new integration acceptance, prepare a new dataset output directory and use an isolated Kafka/Delta/checkpoint/PostgreSQL state. Do not replay the same source date into the already-populated \`sbnext\` volumes as though it were a fresh run.
 
-| Service | Address | Purpose |
-|---|---|---|
-| Kafka UI | [localhost:8080](http://localhost:8080) | Topics, partitions and message inspection |
-| Spark master UI | [localhost:8082](http://localhost:8082) | Cluster and worker status |
-| Spark worker UI | [localhost:8083](http://localhost:8083) | Worker resources and executors |
-| Spark application UI | [localhost:4040](http://localhost:4040) | Active Spark application |
-| JupyterLab | [localhost:8888](http://localhost:8888) | Interactive workspace |
-| Metabase | [localhost:3000](http://localhost:3000) | Business and operations dashboards |
-| Airflow (optional) | [localhost:8081](http://localhost:8081) | Batch DAG orchestration |
-| PostgreSQL | **localhost:5432**, database **ottdw** | Analytical serving warehouse |
+## Run the Hybrid Data Lab
 
-Metabase administrator credentials are configured through **METABASE_ADMIN_EMAIL** and **METABASE_ADMIN_PASSWORD** in the local **.env** file. Do not use development defaults outside an isolated local environment.
+Read [docs/hybrid-data-lab.md](docs/hybrid-data-lab.md) before generating data. A small synthetic source set can be prepared from the workspace:
 
-To stop services without deleting named data volumes:
+\`\`\`bash
+docker compose -p sbnext -f docker-compose.rebuild.yml exec workspace \
+  bash scripts/prepare_hybrid_dataset.sh \
+    --catalog-mode synthetic \
+    --output data/hybrid/acceptance \
+    --start-date 2026-11-01 \
+    --days 2 \
+    --users 50 \
+    --catalog-size 50 \
+    --seed 42
+\`\`\`
 
-~~~bash
-bash scripts/stop_local_stack.sh
-~~~
-
-Do not use **docker compose down -v** or **docker system prune --volumes** as routine cleanup commands; they can remove persisted Kafka and PostgreSQL data.
-
-## Run the original course-data track
-
-The course dataset is distributed separately and is intentionally excluded from Git. Extract its supplied **data/** directory into the repository as **data/raw/**, preserving the source files.
-
-~~~bash
-docker compose -f docker-compose.kafka.yml exec -T workspace \
-  python3 scripts/preflight_dataset.py --data-root data/raw
-
-docker compose -f docker-compose.kafka.yml exec -T workspace \
-  python3 -m streambharat.pipeline --list
-
-docker compose -f docker-compose.kafka.yml exec -T workspace \
-  python3 -m streambharat.pipeline --dry-run
-
-# Execute only after preflight and upstream dependencies are ready.
-docker compose -f docker-compose.kafka.yml exec -T workspace \
-  python3 -m streambharat.pipeline --as-of 2026-10-31
-~~~
-
-The finite batch orchestrator runs Q1–Q16, Q19 and Q20 in dependency order. Q17 and Q18 are separate long-running streaming jobs. The original course-data pipeline has **not** yet been accepted end-to-end on the supplied dataset. See the [course runbook](docs/runbook.md), [Airflow DAG guide](dags/README.md) and [project status](docs/project-status-and-validation.md) before starting a historical replay.
+After preflight, run the hybrid pipeline against a deliberately isolated environment. The accepted 34,087-event integration run used \`data/hybrid/integration\` and a fixed seed; its persistent Kafka offsets, Delta tables and PostgreSQL state must be preserved unless a deliberate reset/backup plan is in place.
 
 ## Repository map
 
-~~~text
-StreamBharat/
-├── README.md                         # Project landing page and quick start
-├── pyproject.toml                    # Package/dependency definition
-├── docker-compose.kafka.yml          # Core local platform
-├── docker-compose.airflow.yml        # Optional orchestration stack
-├── Dockerfile.spark                  # Spark workspace/master/worker image
-├── Dockerfile.airflow                # Airflow image
-├── src/streambharat/                 # Q1–Q20, Kafka ETL and analytics modules
-├── producers/                        # Source replay and live producers
-├── dags/                             # Airflow orchestration DAG
-├── sql/                              # PostgreSQL warehouse DDL and views
-├── config/                           # Kafka, Spark, quality and dashboard config
-├── scripts/                          # Startup, pipeline and verification helpers
-├── tests/                             # Unit and Spark contract tests
-├── docs/                              # Architecture, workstreams and runbooks
-└── data/README.md                    # External dataset placement instructions
-~~~
+\`\`\`text
+StreamBharat-Next/
+├── README.md
+├── pyproject.toml
+├── Dockerfile.spark
+├── docker-compose.kafka.yml
+├── docker-compose.rebuild.yml
+├── docker-compose.airflow.yml
+├── src/streambharat/       # Workbook analytics, Kafka ETL and streaming modules
+├── producers/              # Replay and live seven-feed producers
+├── dags/                   # Optional Airflow DAGs
+├── sql/                    # Warehouse DDL and serving views
+├── config/                 # Spark, Kafka, quality and dashboard configuration
+├── scripts/                # Data generation, pipeline, bootstrap and verification
+├── tests/                  # Unit and contract tests
+└── docs/                   # Architecture, runbooks, status and delivery plan
+\`\`\`
 
-## Documentation map
+## Remaining implementation roadmap
 
-| Start here | What it explains |
+The following work is intentionally **not** described as completed:
+
+1. **Continuous streaming acceptance:** run the seven-feed producer against isolated topics and exercise the Q9/Q10 session/ad streams and Q17/Q18 trending/pacing jobs; verify populated streaming metrics, event freshness, lag, checkpoint recovery and graceful shutdown.
+2. **Metabase presentation:** apply and verify \`scripts/refine_metabase_visuals.py\`; move beyond table-first cards; implement usable dashboard filters, cross-filtering/drill-through, clear KPI hierarchy and live operational panels. Capture actual screenshots and verify the cards against non-empty source data.
+3. **Clean-room hybrid acceptance:** repeat the end-to-end hybrid pipeline in a fresh Compose project with isolated volumes, topics, Delta paths and checkpoints; retain the preflight, runner and output-verification reports as release evidence.
+4. **Original course-data acceptance:** when the external course dataset is available, run its preflight and reconcile the complete Q1–Q20 output schemas, counts, business rules and reference totals. The synthetic Hybrid Data Lab is not a replacement for this dataset.
+5. **Performance and capacity:** benchmark 100k, 1m and 5m event profiles (and the documented 5 GiB source profile) with measured throughput, p50/p95 processing latency, Kafka lag, Spark duration, memory, CPU and output size. Source-file generation alone is not a pipeline benchmark.
+6. **Resilience and data quality:** test broker interruption/recovery, producer retry, duplicate and late delivery, poison records, checkpoint restart, sink failure, idempotent replay and alert delivery. Reconcile against authentic published metrics when those references exist.
+7. **Airflow acceptance:** execute full-refresh and date-sliced DAG runs, validate task retries, idempotency and scheduling. Airflow remains optional and is not part of the currently verified eight-container stack.
+8. **Production/cloud readiness:** perform secrets and access-control review, TLS/network design, backup/restore and retention planning, multi-broker/high-availability design, AWS architecture and cost sizing. No production or AWS deployment is claimed.
+9. **Code/documentation cleanup:** remove the redundant shadowed \`close()\` definition in \`src/streambharat/monitoring.py\`, then add a focused regression test; keep the two Compose topologies and their ports/volumes clearly separated in operator instructions.
+
+The [current implementation baseline](docs/implementation-baseline-2026-12-01.md) is the authoritative record of completed work, validation evidence and these remaining gates. The older [27 November validation record](docs/project-status-and-validation.md) is retained as historical evidence for the compact 20-user demo.
+
+## Documentation
+
+| Document | Purpose |
 |---|---|
-| [Hybrid Data Lab](docs/hybrid-data-lab.md) | Public-source ingestion, reproducible source generation, end-to-end hybrid runner and acceptance report |
-| [Data Engineering Field Guide](docs/data-engineering-field-guide.md) | Concepts, source contracts, Kafka, Bronze/Silver/Gold, event time, DLQ, lineage and hands-on exercises |
-| [Solution overview](docs/solution-overview.md) | Business outcomes, Q1–Q20 capability map, design principles and delivery boundaries |
-| [Project status & validation](docs/project-status-and-validation.md) | Dated evidence, accepted outputs, fixes and remaining work |
-| [Solution architecture](docs/architecture.md) | Workbook data flow, medallion design, batch dependencies and streaming concepts |
-| [Kafka platform architecture](docs/architecture-kafka-platform.md) | Topic contracts, Bronze/DLQ, serving and orchestration extension |
-| [Synthetic demo runbook](docs/demo-runbook.md) | Local synthetic execution, observed results and safe rerun guidance |
-| [Question register](docs/questions-and-ownership.md) | Q1–Q20 ownership, scope and dependencies |
-| [Team workstreams](docs/team-workstreams.md) | Per-question algorithm, assumptions and expected outputs |
-| [Dataset catalogue](docs/data-catalog.md) | Source inventory, formats, dates and data conventions |
-| [Delivery plan](docs/delivery-plan.md) | Cross-team data contracts and completion gates |
-| [Metabase dashboards](docs/dashboards.md) | Dashboard cards, source views and query specification |
-| [Airflow guide](dags/README.md) | DAG dependencies, full refresh and date-sliced runs |
-| [AWS deployment plan](docs/aws-deployment-plan.md) | Deferred cloud mapping and deployment gates |
-
-## Team and ownership
-
-This is a six-member academic engineering project. Workstream ownership is recorded in the [question register](docs/questions-and-ownership.md): catalogue/discovery, playback/Spark optimisation, subscriptions/finance, CDN/search, engagement/ads/quality, and ingestion/streaming/integration. The register is the source of truth for individual question ownership.
-
-## Engineering practices
-
-- Preserve raw inputs; write transformed outputs to managed lakehouse paths.
-- Keep source identifiers and Kafka offset lineage across layers.
-- Use explicit schemas, deterministic business rules and testable interfaces.
-- Make replay and state explicit: checkpoints, event keys and Delta merges are part of the design.
-- Quarantine invalid records with reason codes rather than silently discarding them.
-- Validate business totals and serving outputs before presenting dashboard results.
-- Keep credentials and course data out of Git.
-- Document what was run; do not infer runtime success from code presence.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development workflow and PR requirements.
-
-## Current limitations and next milestones
-
-StreamBharat is a **local development and academic analytics platform**, not a production-ready high-availability system.
-
-The following are not yet established by the recorded synthetic acceptance:
-
-1. Full execution of the supplied course dataset and reconciliation of the complete Q1–Q20 outputs.
-2. Runtime acceptance of the Kafka extension's Q9 session-window and Q10 ad-matching streams, plus the separate Q17/Q18 live jobs.
-3. Airflow full-refresh and date-sliced DAG execution with real course data.
-4. Full DQ, CDN cost and published-board metric reconciliation on the supplied references.
-5. Broker outage/recovery, long-running checkpoint restart and alert-delivery failure drills.
-6. Measured throughput, end-to-end latency, lag and resource baselines under representative load.
-7. AWS deployment, security review and cost sizing.
-
-These are tracked as milestones rather than silently presented as completed features. The [project status record](docs/project-status-and-validation.md) is the detailed source of truth.
+| [Implementation baseline and roadmap](docs/implementation-baseline-2026-12-01.md) | Current achievements, local evidence, limitations and prioritized remaining work |
+| [Hybrid Data Lab](docs/hybrid-data-lab.md) | Synthetic/public data generation, provenance, preflight and pipeline guide |
+| [Solution overview](docs/solution-overview.md) | Business problems, Q1–Q20 mapping and project boundaries |
+| [Kafka platform architecture](docs/architecture-kafka-platform.md) | Topics, ingestion, Bronze/DLQ, serving and orchestration |
+| [Solution architecture](docs/architecture.md) | Batch, lakehouse and workbook architecture |
+| [Data Engineering Field Guide](docs/data-engineering-field-guide.md) | Kafka, Spark, Delta, event-time, lineage and quality concepts |
+| [Project status and validation history](docs/project-status-and-validation.md) | Historical 27 November compact-demo evidence |
+| [Metabase dashboard specification](docs/dashboards.md) | Dashboard cards, source views and current visualization boundary |
+| [Demo runbook](docs/demo-runbook.md) | Compact synthetic demo and safe rerun notes |
+| [Question register](docs/questions-and-ownership.md) | Q1–Q20 scope, ownership and dependencies |
+| [Airflow guide](dags/README.md) | Optional DAG execution |
+| [AWS deployment plan](docs/aws-deployment-plan.md) | Deferred cloud design and deployment gates |
 
 ---
 
-**StreamBharat is designed to make OTT data dependable before it becomes a dashboard: preserve the event, validate the contract, transform the facts, reconcile the numbers, then serve the decision.**
+**Engineering principle:** preserve the event, validate the contract, reconcile the output, then expose the metric. A feature is complete only when its runtime evidence is recorded.

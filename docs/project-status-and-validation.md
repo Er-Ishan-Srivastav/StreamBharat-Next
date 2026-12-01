@@ -1,3 +1,5 @@
+> **Historical record — 27 November 2026.** This page documents the compact 20-user synthetic demo and the repository/CI state at that time. It predates the StreamBharat-Next integration, the 1 December 34,087-event Hybrid Data Lab acceptance and the Docker/Jupyter hardening. For the authoritative current status, see [implementation baseline and roadmap](implementation-baseline-2026-12-01.md). Old repository links below are retained only as provenance for that historical run.
+
 # StreamBharat — project history, implementation status and validation record
 
 **Record updated:** 27 November 2026  
