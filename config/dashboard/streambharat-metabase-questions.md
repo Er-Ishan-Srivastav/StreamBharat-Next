@@ -14,8 +14,21 @@ Create the collection **StreamBharat Operations & Business Intelligence**.
 
 **Daily engagement overview**
 ```sql
-SELECT activity_date, watch_hours, daily_viewers, dau, mau,
-       ad_spend_inr, impressions
+SELECT activity_date, dau, mau, daily_viewers
+FROM ottdw.v_executive_daily
+ORDER BY activity_date;
+```
+
+**Daily watch hours**
+```sql
+SELECT activity_date, watch_hours
+FROM ottdw.v_executive_daily
+ORDER BY activity_date;
+```
+
+**Daily advertising delivery and spend**
+```sql
+SELECT activity_date, impressions, ad_spend_inr
 FROM ottdw.v_executive_daily
 ORDER BY activity_date;
 ```
@@ -48,6 +61,15 @@ SELECT activity_date, campaign_id, impressions, spend_inr,
 FROM ottdw.campaign_daily
 ORDER BY activity_date, campaign_id;
 ```
+
+
+### Visualization guidance
+
+- **Daily engagement overview** is a user-count series only: DAU, MAU and daily viewers share a count unit.
+- **Daily watch hours** is a separate time series. Do not plot hours on the user-count axis.
+- **Daily advertising delivery and spend** separates impression volume from INR spend; use separate axes or split into two cards if the selected Metabase visualization cannot label a dual axis clearly.
+- **Top 10 titles by language** must be filtered to the latest available activity date (or a user-selected date) and rank 1–10 per language; do not aggregate every historical day into one crowded bar chart.
+- **Daily campaign spend vs budget** should compare spend and daily budget in INR and display pacing ratio/status as tooltip or table detail.
 
 ## Dashboard 2 — Streaming & Delivery Operations
 
