@@ -8,7 +8,7 @@ from delta.tables import DeltaTable
 from pyspark.sql import functions as F
 from pyspark.sql.types import MapType, StringType
 
-from streambharat.monitoring import attach_streaming_metrics
+from streambharat.monitoring import attach_streaming_metrics, detach_streaming_metrics
 from streambharat.spark_session import create_spark
 
 
@@ -234,7 +234,7 @@ def run_ad_matching_stream(
         for query in queries:
             if query.isActive:
                 query.stop()
-        spark.streams.removeListener(listener)
+        detach_streaming_metrics(spark, listener)
         spark.stop()
 
 
