@@ -7,7 +7,7 @@ from typing import Iterable
 
 from pyspark.sql import functions as F
 
-from streambharat.monitoring import attach_streaming_metrics
+from streambharat.monitoring import attach_streaming_metrics, detach_streaming_metrics
 from streambharat.spark_session import create_spark
 
 SOURCE_TOPICS = {
@@ -126,7 +126,7 @@ def run_bronze(
         for query in queries:
             if query.isActive:
                 query.stop()
-        spark.streams.removeListener(metrics_listener)
+        detach_streaming_metrics(spark, metrics_listener)
         spark.stop()
 
 

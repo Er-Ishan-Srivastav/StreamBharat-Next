@@ -11,7 +11,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import MapType, StringType
 
 from streambharat.bronze_ingest import SOURCE_TOPICS
-from streambharat.monitoring import attach_streaming_metrics
+from streambharat.monitoring import attach_streaming_metrics, detach_streaming_metrics
 from streambharat.spark_session import create_spark
 
 # Required fields and event-time columns follow the Kafka ETL workbook's raw
@@ -65,6 +65,10 @@ def _missing(name: str):
 def _parse_source_timestamp(value):
     """Accept the source ISO timestamp variants while rejecting ambiguous slash dates."""
     formats = [
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+        "yyyy-MM-dd'T'HH:mm:ssXXX",
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXX",
+        "yyyy-MM-dd'T'HH:mm:ssXX",
         "yyyy-MM-dd'T'HH:mm:ss.SSSX",
         "yyyy-MM-dd'T'HH:mm:ssX",
         "yyyy-MM-dd'T'HH:mm:ss.SSS",
@@ -311,7 +315,7 @@ def run_dlq(
         for query in queries:
             if query.isActive:
                 query.stop()
-        spark.streams.removeListener(metrics_listener)
+        detach_streaming_metrics(spark, metrics_listener)
         spark.stop()
 
 
