@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 from datetime import datetime, timezone
 from typing import Any
 
@@ -81,11 +82,33 @@ class StreamingMetricsListener(StreamingQueryListener):
         self._spark_session = spark
         self.bootstrap_servers = bootstrap_servers
         self.output_path = output_path
+        self._callback_condition = threading.Condition()
+        self._accepting_callbacks = True
+        self._active_callbacks = 0
+
+    def close(self) -> None:
+        """Reject new callbacks and wait for active metric writes to finish."""
+        with self._callback_condition:
+            self._accepting_callbacks = False
+            while self._active_callbacks:
+                self._callback_condition.wait()
 
     def onQueryStarted(self, event) -> None:
         LOG.info("Streaming query started: %s", getattr(event, "name", event.id))
 
     def onQueryProgress(self, event) -> None:
+        with self._callback_condition:
+            if not self._accepting_callbacks:
+                return
+            self._active_callbacks += 1
+        try:
+            self._handle_query_progress(event)
+        finally:
+            with self._callback_condition:
+                self._active_callbacks -= 1
+                self._callback_condition.notify_all()
+
+    def _handle_query_progress(self, event) -> None:
         try:
             progress = event.progress
             offsets = []
@@ -164,6 +187,14 @@ class StreamingMetricsListener(StreamingQueryListener):
 
     def onQueryIdle(self, event) -> None:
         return None
+
+
+def detach_streaming_metrics(spark, listener) -> None:
+    """Drain callbacks and detach the listener before Spark shuts down."""
+    if listener is None:
+        return
+    listener.close()
+    spark.streams.removeListener(listener)
 
 
 def attach_streaming_metrics(
