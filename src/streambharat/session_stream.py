@@ -8,7 +8,7 @@ from delta.tables import DeltaTable
 from pyspark.sql import functions as F
 from pyspark.sql.types import MapType, StringType
 
-from streambharat.monitoring import attach_streaming_metrics
+from streambharat.monitoring import attach_streaming_metrics, detach_streaming_metrics
 from streambharat.q1_catalog import read_catalog_snapshot
 from streambharat.spark_session import create_spark
 
@@ -196,7 +196,7 @@ def run_session_stream(
         )
         query.awaitTermination()
     finally:
-        spark.streams.removeListener(listener)
+        detach_streaming_metrics(spark, listener)
         spark.stop()
 
 
