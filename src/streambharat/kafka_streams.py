@@ -16,7 +16,7 @@ from streambharat.q17_trending import (
     build_historical_baseline,
 )
 from streambharat.q18_live_ad_pacing import AD_SCHEMA, _process_ads_batch
-from streambharat.monitoring import attach_streaming_metrics
+from streambharat.monitoring import attach_streaming_metrics, detach_streaming_metrics
 from streambharat.spark_session import create_spark
 
 LIVE_REQUIRED_FIELDS = {
@@ -243,7 +243,7 @@ def run_plays(
         for query in queries:
             if query.isActive:
                 query.stop()
-        spark.streams.removeListener(metrics_listener)
+        detach_streaming_metrics(spark, metrics_listener)
         spark.stop()
 
 
