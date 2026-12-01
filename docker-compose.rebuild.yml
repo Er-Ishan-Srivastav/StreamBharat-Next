@@ -29,8 +29,10 @@ services:
       interval: 10s
       timeout: 10s
       retries: 12
+    restart: unless-stopped
 
   kafka-ui:
+    restart: unless-stopped
     image: provectuslabs/kafka-ui:v0.7.2
     depends_on:
       kafka:
@@ -42,6 +44,7 @@ services:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
 
   postgres:
+    restart: unless-stopped
     image: postgres:16
     environment:
       POSTGRES_DB: ottdw
@@ -60,6 +63,7 @@ services:
       retries: 10
 
   metabase-db:
+    restart: unless-stopped
     image: postgres:16
     environment:
       POSTGRES_DB: metabase
@@ -69,6 +73,7 @@ services:
       - metabase-data:/var/lib/postgresql/data
 
   metabase:
+    restart: unless-stopped
     image: metabase/metabase:v0.64.1
     depends_on:
       metabase-db:
@@ -88,6 +93,7 @@ services:
       MB_DB_HOST: metabase-db
 
   spark-master:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: Dockerfile.spark
@@ -110,6 +116,7 @@ services:
       - "8082:8080"
 
   spark-worker:
+    restart: unless-stopped
     image: streambharat-spark:3.5.3
     hostname: spark-worker
     depends_on:
@@ -135,6 +142,7 @@ services:
       - "8083:8081"
 
   workspace:
+    restart: unless-stopped
     image: streambharat-spark:3.5.3
     depends_on:
       kafka:
