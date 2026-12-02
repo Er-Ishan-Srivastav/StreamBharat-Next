@@ -198,6 +198,30 @@ preflight() {
   compose ps > "${LOG_DIR}/compose-ps.txt" 2>&1 || true
   log "preflight: all 8 Compose services running."
 
+  # 1b) Optional image rebuild. A stale streambharat-spark:3.5.3 image is the
+  # root cause of "Missing workspace dependencies" failures: the current
+  # Dockerfile.spark installs pyspark/delta/confluent-kafka/psycopg2/pytest via
+  # pip extras. Rebuilding and recreating containers preserves every named
+  # volume (no data, checkpoints or logs are touched).
+  if [[ "${PHASE2_REBUILD:-0}" == "1" ]]; then
+    log "PHASE2_REBUILD=1: rebuilding stack image and recreating containers (volumes preserved)."
+    compose build > "${LOG_DIR}/compose-build.log" 2>&1 \
+      || { tail -30 "${LOG_DIR}/compose-build.log" >&2; fail "image build failed; see ${LOG_DIR}/compose-build.log"; }
+    compose up -d --force-recreate > "${LOG_DIR}/compose-recreate.log" 2>&1 \
+      || { tail -30 "${LOG_DIR}/compose-recreate.log" >&2; fail "container recreation failed; see ${LOG_DIR}/compose-recreate.log"; }
+    log "rebuild complete."
+  fi
+
+  # 1c) Workspace Python dependencies must be importable inside the container.
+  local dep_output
+  if ! dep_output="$(compose exec -T workspace python3 -c \
+      'import pyspark, delta, confluent_kafka, psycopg2; print("ok")' 2>&1)"; then
+    fail "workspace dependencies missing (${dep_output}). Fix with: PHASE2_REBUILD=1 bash scripts/run_phase2_acceptance.sh
+  or manually: docker compose -p ${COMPOSE_PROJECT} -f ${REBUILD_FILE} -f ${ACCEPTANCE_FILE} build &&
+  docker compose -p ${COMPOSE_PROJECT} -f ${REBUILD_FILE} -f ${ACCEPTANCE_FILE} up -d --force-recreate"
+  fi
+  log "preflight: workspace dependencies importable (pyspark, delta, confluent_kafka, psycopg2)."
+
   # 2) Kafka broker reachable; canonical topics exist (idempotent create).
   local kafka_cid
   kafka_cid="$(compose ps -q kafka)"

@@ -244,26 +244,45 @@ Environment: Linux sandbox, Python 3.11, pytest 9.2, pyspark 3.5.3 + delta-spark
 
 ### P0 — close Phase 2 runtime acceptance
 
-**Committed implementation is in place (Section 3F); what remains is the host-side runtime evidence.** On the Docker host, from the repository root, after merging/fast-forwarding the Arena branch into the local working branch:
+**Committed implementation is in place (Section 3F); what remains is the host-side runtime evidence.** All Python validation runs **inside the workspace container** (the host Python has no pytest/pyspark; the container image installs the package plus the kafka/postgres/test extras).
 
 ```bash
-# 1) Bring up the acceptance stack with the committed overlay (volumes preserved).
+# 0) Sync the local worktree FIRST (preserve everything; see Section 7.1 for
+#    the observed conflicted-README state on the host):
+cd ~/StreamBharat-Next
+git status                                   # inspect any in-progress merge/rebase
+git merge --abort 2>/dev/null || git rebase --abort 2>/dev/null || true
+mkdir -p ../sbnext-local-backup-20261202
+cp scripts/run_phase2_acceptance.sh docker-compose.acceptance.yml \
+   src/streambharat/live_pipeline.py ../sbnext-local-backup-20261202/ 2>/dev/null || true
+git stash push -u -m "local phase2 variants 2026-12-02"
+git fetch origin
+git pull --ff-only origin implementation/evaluator-ready-platform
+
+# 1) Build the stack image from the committed Dockerfile.spark and recreate
+#    containers (fixes "Missing workspace dependencies" from a stale image;
+#    named volumes — Kafka/PostgreSQL/Metabase data — are preserved).
 docker compose -p sbnext-accept-20261202 \
-  -f docker-compose.rebuild.yml -f docker-compose.acceptance.yml up -d
+  -f docker-compose.rebuild.yml -f docker-compose.acceptance.yml build
+docker compose -p sbnext-accept-20261202 \
+  -f docker-compose.rebuild.yml -f docker-compose.acceptance.yml up -d --force-recreate
 
 # 2) Static validation inside the workspace container.
-docker compose -p sbnext-accept-20261202 \
-  -f docker-compose.rebuild.yml -f docker-compose.acceptance.yml \
-  exec -T workspace bash -lc 'python3 -m pytest tests/test_monitoring.py \
-    tests/test_monitoring_writer.py tests/test_live_pipeline.py \
+docker compose -p sbnext-accept-20261202 -f docker-compose.rebuild.yml \
+  -f docker-compose.acceptance.yml exec -T workspace python3 -c \
+  'import pyspark, delta, confluent_kafka, psycopg2; print("DEPS OK")'
+docker compose -p sbnext-accept-20261202 -f docker-compose.rebuild.yml \
+  -f docker-compose.acceptance.yml exec -T workspace bash -lc 'python3 -m pytest \
+    tests/test_monitoring.py tests/test_monitoring_writer.py tests/test_live_pipeline.py \
     tests/test_phase2_acceptance_tools.py tests/test_live_seven_feed.py -q'
-docker compose -p sbnext-accept-20261202 \
-  -f docker-compose.rebuild.yml -f docker-compose.acceptance.yml \
-  exec -T workspace python3 -m streambharat.live_pipeline --print-plan \
+docker compose -p sbnext-accept-20261202 -f docker-compose.rebuild.yml \
+  -f docker-compose.acceptance.yml exec -T workspace \
+  python3 -m streambharat.live_pipeline --print-plan \
     --delta-root /tmp/plan-check >/dev/null && echo PLAN_OK
 
 # 3) Full deterministic Phase 2 acceptance (preflight, gate, chaos, stop,
 #    resume, reconcile, serve, verify; exits 0 only on a full pass).
+#    PHASE2_REBUILD=1 additionally rebuilds the image and recreates containers.
 bash scripts/run_phase2_acceptance.sh
 # Evidence: logs/phase2_acceptance/<stamp>/<run-id>/ (gate JSONs, producer
 # reports, snapshots, reconciliation, verifier report, acceptance-report.json)
@@ -325,6 +344,7 @@ The branch implementation/evaluator-ready-platform was created on GitHub from ma
 - The sandbox checkout of `arena/6664dc2f-streambharat-next` (base `85e0ebf`) had a **clean worktree**: none of the Section 3F "local changes" (run_phase2_acceptance.sh, the local live_pipeline.py, the monitoring batching patch, the stop-timeout and idempotent-signal patches) were present in the remote or in this checkout. They exist only in the user's local Windows worktree.
 - Because that local state is not visible from here, the consolidated Phase 2 stabilization was re-implemented from the committed building blocks and committed on `arena/6664dc2f-streambharat-next` (see Section 3F, "Committed re-implementation"). The committed `monitoring.py` on the remote tip was also found corrupted (duplicated `close()` definition, no writer thread); the rewrite fixes it.
 - **Sync guidance for the user's Windows worktree:** the committed re-implementation and the local uncommitted patches solve the same problems with different code. Do not merge both blindly. Recommended: keep the local worktree's runtime evidence (logs, checkpoints, Delta roots) untouched; fetch this branch; when adopting it, let the committed `src/streambharat/monitoring.py`, `src/streambharat/live_pipeline.py`, `scripts/run_phase2_acceptance.sh`, `scripts/phase2_tools.py`, `scripts/verify_phase2_acceptance.py`, `scripts/stop_live_demo.sh`, `docker-compose.acceptance.yml` and the producer fix supersede the local variants, and re-run the P0 validation sequence above. Any behavioral difference the local version had (e.g. its exact 21-query composition or trigger values) should be reconciled explicitly against the committed `--print-plan` output before the acceptance run.
+- **Observed host state (2 December, after the first P0 attempt):** the host worktree was on `implementation/evaluator-ready-platform` with an **unmerged `README.md`** (a blocked `git commit`), local-only variants of `scripts/run_phase2_acceptance.sh` / `docker-compose.acceptance.yml` (its output differs from the committed launcher), and a **stale workspace image** ("Missing workspace dependencies: pyspark, delta, confluent_kafka, psycopg2"). Host Python 3.12 has no pytest/pyspark — all Python validation must run inside the workspace container. Recovery + build + verify sequence is the P0 block in Section 5; the Arena branch was merged into `implementation/evaluator-ready-platform` via pull request so a plain `git pull --ff-only` brings the full implementation onto the host.
 
 ## 8. Authoritative run paths
 
