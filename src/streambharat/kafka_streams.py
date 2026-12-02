@@ -59,8 +59,16 @@ def kafka_json_stream(
     starting_offsets: str = "earliest",
     dlq_path: str | None = None,
     dlq_checkpoint: str | None = None,
+    start_dlq: bool = True,
 ):
-    """Parse one live stream, validate required fields and return (valid, DLQ query)."""
+    """Parse one live stream, validate required fields and return (valid, DLQ query).
+
+    ``start_dlq=False`` returns the validated frame with ``None`` instead of
+    starting and returning the quarantine query. The unified live pipeline
+    uses it so each of the 21 queries is started, registered and health-gated
+    explicitly by the orchestrator; the historical default behavior is
+    unchanged.
+    """
     if stream_alias not in LIVE_REQUIRED_FIELDS:
         raise ValueError(f"Unknown live stream alias: {stream_alias}")
 
@@ -162,14 +170,17 @@ def kafka_json_stream(
             .save()
         )
 
-    invalid_query = (
-        decoded.filter(F.col("_reason_code").isNotNull())
-        .writeStream.foreachBatch(quarantine_invalid)
-        .option("checkpointLocation", checkpoint)
-        .queryName("streambharat_live_dlq_" + stream_alias)
-        .trigger(processingTime="5 seconds")
-        .start()
-    )
+    if start_dlq:
+        invalid_query = (
+            decoded.filter(F.col("_reason_code").isNotNull())
+            .writeStream.foreachBatch(quarantine_invalid)
+            .option("checkpointLocation", checkpoint)
+            .queryName("streambharat_live_dlq_" + stream_alias)
+            .trigger(processingTime="5 seconds")
+            .start()
+        )
+    else:
+        invalid_query = None
     valid = decoded.filter(F.col("_reason_code").isNull()).select(
         "_kafka_key", "_kafka_topic", "_kafka_partition", "_kafka_offset",
         "_kafka_timestamp", "_kafka_headers_json", "_json", "_payload.*",

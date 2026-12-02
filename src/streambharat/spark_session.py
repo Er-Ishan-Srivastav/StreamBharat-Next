@@ -37,6 +37,24 @@ def create_spark(app_name: str, extra_packages: list[str] | None = None):
         .config("spark.sql.session.timeZone", os.getenv("SPARK_SESSION_TIMEZONE", "UTC"))
         .config("spark.driver.memory", os.getenv("SPARK_DRIVER_MEMORY", "1g"))
         .config("spark.executor.memory", os.getenv("SPARK_EXECUTOR_MEMORY", "1500m"))
+        # Standalone-cluster sizing knobs. The bundled acceptance worker
+        # advertises 2 cores / 2,048 MiB. With the historical default of
+        # spark.executor.cores=1 the master requests two 1-core executors and
+        # only one fits in the advertised memory (1500m + 384m overhead each),
+        # which silently halves available parallelism and starves the jobs.
+        # Setting SPARK_EXECUTOR_CORES=2 (optionally with SPARK_CORES_MAX=2)
+        # produces exactly one 2-core executor that fits the worker, which is
+        # what the live pipeline launcher configures. Both keys stay unset by
+        # default so existing batch jobs keep their historical behavior.
+    )
+    executor_cores = os.getenv("SPARK_EXECUTOR_CORES")
+    if executor_cores:
+        builder = builder.config("spark.executor.cores", executor_cores)
+    cores_max = os.getenv("SPARK_CORES_MAX")
+    if cores_max:
+        builder = builder.config("spark.cores.max", cores_max)
+    builder = (
+        builder
         # Use the canonical Maven Central endpoint explicitly. Some CI/network
         # environments cannot resolve repo1.maven.org even when the artifact
         # is publicly available from Maven Central.

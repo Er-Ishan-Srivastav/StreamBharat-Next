@@ -214,3 +214,15 @@ These changes were applied in the local working tree in the implementation sessi
 6. Next phase.
 
 Do not provide lengthy root-cause essays. Prioritize a correct, tested implementation over cosmetic documentation. Keep the implementation ledger and this handoff prompt updated when new acceptance evidence changes the status.
+
+---
+
+## ADDENDUM — 2 December continuation session (Arena branch)
+
+State changes since the handoff above (details in docs/implementation-ledger-2026-12-02.md, Sections 3F/4.5/7.1):
+
+1. Git reconciliation done: remote `implementation/evaluator-ready-platform` = `85e0ebf`; the local-worktree Phase 2 patches described in the handoff were never committed and are absent from the remote. This session re-implemented and committed the consolidated Phase 2 stabilization on `arena/6664dc2f-streambharat-next`.
+2. New committed components: `src/streambharat/live_pipeline.py` (unified 21-query orchestrator with staggered startup, explicit triggers, truthful status file, idempotent signals, deterministic bounded shutdown, async Q17 baseline builder), rewritten `src/streambharat/monitoring.py` (bounded writer thread, row batching, TTL-cached watermarks, bounded idempotent close — fixes the committed duplicated `close()` and listener-thread starvation), `scripts/run_phase2_acceptance.sh` (deterministic launcher), `scripts/phase2_tools.py` (gate/snapshot/reconcile), `scripts/verify_phase2_acceptance.py` (exit-0 verifier), `docker-compose.acceptance.yml` (overlay), serve_postgres `--delta-root`/`--continuous` with idempotent signals, spark_session executor-sizing env knobs, stop_live_demo configurable timeout, and a producer fix so the duplicate disruption profile actually publishes duplicates (plus `anomalies` in the producer report).
+3. Verified here (code-level only, no Docker/Java in that environment): 42 focused unit tests passed; full suite 115 passed with the only 22 failures being `JAVA_HOME is not set`; bash -n, py_compile and Compose YAML checks passed; `--print-plan` emits exactly 21 queries.
+4. Phase 2 remains NOT accepted. Next iteration on the Docker host: sync the branch, run the P0 command sequence from the ledger (compose up with the overlay → focused pytest + `--print-plan` in the workspace → `bash scripts/run_phase2_acceptance.sh`), then judge only by `logs/phase2_acceptance/<stamp>/<run-id>/verifier-report.json` and `acceptance-report.json` with exit code 0.
+5. Do not delete `lake/acceptance-20261202-retry2`, any `lake/live_demo/phase2-*` root, or `logs/phase2_acceptance/*`. The user's local uncommitted variants are superseded by the committed implementation when syncing (see ledger Section 7.1) — reconcile, do not merge blindly.

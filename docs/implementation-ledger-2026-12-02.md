@@ -5,6 +5,8 @@
 **Purpose:** handoff-grade record of the architecture, completed work, verified evidence, local-only changes, failed acceptance attempts, and remaining implementation gates.
 
 > **Current delivery state:** the synthetic batch + BI path has a recorded passing acceptance. The continuous live-streaming path is implemented and has successfully started its producer/chaos scenario, but Phase 2 is **not accepted**: the resumed pipeline did not register all 21 streaming queries healthy within the 90-second startup gate. Do not present live streaming, full Workbook Q1–Q20, performance, or production readiness as complete.
+>
+> **2 December continuation-session update (Arena branch `arena/6664dc2f-streambharat-next`):** the Phase 2 runtime described in Section 3F existed only in the user's local Windows worktree and was never committed or pushed. This session reconciled Git state (see Section 7), re-implemented and committed the consolidated Phase 2 stabilization as source-controlled code on the Arena branch (unified 21-query `live_pipeline.py`, rewritten non-blocking metrics writer, Phase 2 launcher/gate/verifier tooling, acceptance Compose overlay, producer duplicate-injection fix), and validated it with 42 focused unit tests, full-suite collection (115 passed; the 22 remaining failures are JVM-absent sandbox errors, not regressions), `bash -n`, `py_compile` and Compose YAML validation. **No live acceptance run has been executed in this environment** (no Docker/Spark/Kafka here); Phase 2 acceptance still requires the documented host run, and its pass criteria are unchanged.
 
 ## 1. How to read this ledger
 
@@ -142,13 +144,29 @@ A streaming metrics listener collects query progress, derives Kafka topic/partit
 - Shutdown code and listener lifecycle have been iterated.
 - Latest local syntax/compile checks passed after the metrics patch.
 
-**Local changes applied but not yet runtime-accepted**
+**Local changes applied but not yet runtime-accepted (user worktree, 2 December session)**
 - scripts/run_phase2_acceptance.sh: optional Git metadata; shutdown-in-progress guard in the acceptance failure handler.
 - scripts/start_live_demo.sh: PostgreSQL serving Spark process is configured to use local[1], leaving the shared Spark worker for the 21-query live pipeline.
 - src/streambharat/live_pipeline.py and src/streambharat/serve_postgres.py: termination handlers were made idempotent so a repeated signal does not intentionally raise another KeyboardInterrupt during cleanup.
 - scripts/stop_live_demo.sh: configurable stop timeout (default 300 seconds) and timeout-aware warning text.
 - src/streambharat/monitoring.py: metrics writer batches queued metric rows (default maximum 5,000 rows), applies a bounded queue drain (default 90 seconds), and uses a bounded writer-thread join (default 15 seconds). These changes were syntax/compile checked but not yet proven by a successful Phase 2 acceptance run.
 - The metrics queue had previously become full and logged dropped metric batches. The latest batching patch is intended to reduce Delta write amplification; its effect remains to be measured.
+
+**Committed re-implementation (Arena branch, 2 December continuation session)**
+The items above were verified to be absent from the remote branch. The following committed code supersedes or consolidates them on `arena/6664dc2f-streambharat-next` (base `85e0ebf` = remote tip of `implementation/evaluator-ready-platform`):
+- src/streambharat/monitoring.py — rewritten: the committed file had a duplicated `close()` and performed blocking Kafka watermark lookups (up to 22 × 3 s) plus a synchronous Delta commit on the listener callback thread. The rewrite moves lag resolution and Delta writes to a bounded daemon writer thread with row coalescing (default 5,000 rows / 10 s flush), a TTL-cached watermark lookup, bounded idempotent close (30 s callback wait / 90 s drain / 15 s join, all env-tunable), dropped-event counters and a truthful `status()` for the status file. Public API (`METRIC_SCHEMA`, `parse_end_offsets`, `attach/detach_streaming_metrics`, listener callback fields) is unchanged, so all existing callers and `tests/test_monitoring.py` still pass.
+- src/streambharat/live_pipeline.py — new unified 21-query orchestrator (7 Bronze + 7 DLQ + Q9 sessions + Q10 matched + orphan + Q17 + live-player DLQ + Q18 + live-ad DLQ) in one SparkSession: staggered family-group startup, explicit `processingTime` triggers on every query (the standalone Q9/Q10 jobs previously ran back-to-back), truthful atomic JSON status file with per-query registered/started/healthy/active/error state, idempotent SIGTERM/SIGINT handling, deterministic bounded shutdown (drain → stop once → await actual termination → detach metrics → single `spark.stop()`), and an async bounded Q17 baseline builder that degrades to an explicitly-empty baseline frame instead of blocking. `--print-plan` emits the 21-query plan without a Spark session. Q18 consumes the canonical `ott.ads.impressions` feed (payload is a superset of the committed AD_SCHEMA); Q17 derives play rows from `ott.player.events` (event_ts = client_ts else server_ts, catalogue language enrichment) with the committed live-DLQ reason-code contract. The legacy `ott.live.plays`/`ott.live.ads` topics remain the workbook-demo interface.
+- src/streambharat/kafka_streams.py — `kafka_json_stream` gained an additive `start_dlq` flag (default preserves behavior) so the orchestrator starts/registers/gates every query explicitly.
+- src/streambharat/ad_matching_stream.py — mechanical refactor: Q10 matched/orphan frame construction extracted to `build_matched_delivery`/`build_orphan_impressions`; `run_ad_matching_stream` behavior is unchanged.
+- src/streambharat/spark_session.py — additive `SPARK_EXECUTOR_CORES`/`SPARK_CORES_MAX` env knobs (unset by default). With the historical 1-core-executor default, the master requests two 1-core executors and only one fits the worker's advertised 2,048 MiB, silently halving parallelism; `SPARK_EXECUTOR_CORES=2` yields exactly one 2-core executor (1500 m + 384 m overhead) that fits.
+- src/streambharat/serve_postgres.py — additive `--delta-root`/`SERVING_DELTA_ROOT` run-scoped path resolution (unset = historical shared-lake behavior), interruptible `--continuous --interval-seconds` mode reusing one Spark session per process, and idempotent signal handlers. Airflow DAG and `--date` one-shot behavior unchanged.
+- scripts/run_phase2_acceptance.sh — new deterministic host-side launcher: preflight (8 services, Kafka topics, ALIVE worker + capacity evidence, source refs), continuous serving on `local[1]`, cluster pipeline with executor sizing, status-file startup gate (90 s initial / 150 s resume budget incl. checkpoint recovery — not a blind timeout increase), chaos producer, producer-first bounded drain, guarded single-invocation stops, snapshot → resume → gate → burst → snapshot, best-effort PySpark reconciliation, final serving pass, verifier, acceptance report; ERR trap preserves evidence and never double-stops.
+- scripts/phase2_tools.py — new JVM-free gate/status/snapshot/producer-check/reconcile helpers (gate never infers readiness from driver liveness).
+- scripts/verify_phase2_acceptance.py — new acceptance verifier: producer reports (zero delivery errors), live gate evidence, truthful final status (phase stopped, zero failed queries, zero active), required Bronze/DLQ/metrics Delta outputs + live business outputs, metrics-writer health, resume continuity (advancing commits, complete checkpoint set, burst report), PostgreSQL freshness (injected-connector-testable), reconciliation and disruption-injection checks; exits 0 only with zero failures.
+- docker-compose.acceptance.yml — new acceptance overlay: dedicated network name, bounded worker ceiling, workspace executor-sizing defaults. Applying it recreates containers (network rename) but preserves all named volumes.
+- producers/live_seven_feed.py — fixed the duplicate disruption profile: it previously appended a copy but suppressed the original, emitting the event only once; it now publishes the identical event twice (same event_id/key) and reports `anomalies` + `disruption_rate` in the producer report for reconciliation. Normal-profile output and seed determinism are unchanged.
+- scripts/stop_live_demo.sh — configurable `STOP_TIMEOUT` (default 300 s) with truthful timeout reporting.
+- Repository hygiene: removed the accidental tracked file `ts -maxdepth 3 -type f` (a captured `less` help screen, 17 KB, not evidence or data).
 
 ## 4. Acceptance and execution evidence
 
@@ -211,9 +229,68 @@ Do not merge these runs into one synthetic count. Each has its own source profil
 - After the latest local patch: bash -n checks for shell scripts and python3 -m py_compile for monitoring/live/serving modules passed.
 - **Not yet run/passed:** full pytest suite after the latest patch; live end-to-end Phase 2 acceptance; complete course-data Q1–Q20; benchmark suite; resilience suite.
 
+### 4.5 Arena continuation-session verification (2 December, code-level only)
+
+Environment: Linux sandbox, Python 3.11, pytest 9.2, pyspark 3.5.3 + delta-spark 3.2.1 importable, **no Docker, no Java, no Kafka, no lake/logs data**. No live system run was possible or attempted here; nothing in this section is runtime acceptance evidence.
+
+- Focused regression: `python3 -m pytest tests/test_monitoring.py tests/test_monitoring_writer.py tests/test_live_pipeline.py tests/test_phase2_acceptance_tools.py tests/test_live_seven_feed.py -q` → **42 passed**.
+- Full suite: **137 collected, 115 passed, 22 failed/errored — every one a `PySparkRuntimeError: JAVA_HOME is not set`** (sandbox has no JVM). Zero collection/import errors, so all committed modules (including the rewritten monitoring, refactored ad-matching and new live_pipeline) import cleanly.
+- `python3 -m py_compile` passed for every changed/new Python file; `bash -n` passed for `scripts/run_phase2_acceptance.sh` and `scripts/stop_live_demo.sh`; all four Compose YAML files parse.
+- `python3 -m streambharat.live_pipeline --print-plan` emits exactly 21 uniquely named queries in grouped family order without a Spark session.
+- New JVM-free unit coverage: 21-query plan invariants, registry health/termination/mark-stopped semantics, status-file atomicity, signal-handler idempotency, catalog fallback, metrics writer batching/drop-counting/idempotent close, gate evaluation, Delta commit counting, producer/verifier evaluation (including injected-connector PostgreSQL checks) and producer duplicate-injection accounting.
+- CI note: `tests.yml` triggers on push to `main`/feature branches and PRs to `main` only. The Arena branch push will not itself run CI; the JVM suite must be proven in CI (PR to main) or in the workspace container before Phase 2 acceptance is claimed.
+
 ## 5. Next implementation phases — ordered
 
 ### P0 — close Phase 2 runtime acceptance
+
+**Committed implementation is in place (Section 3F); what remains is the host-side runtime evidence.** All Python validation runs **inside the workspace container** (the host Python has no pytest/pyspark; the container image installs the package plus the kafka/postgres/test extras).
+
+```bash
+# 0) Sync the local worktree FIRST (preserve everything; see Section 7.1 for
+#    the observed conflicted-README state on the host):
+cd ~/StreamBharat-Next
+git status                                   # inspect any in-progress merge/rebase
+git merge --abort 2>/dev/null || git rebase --abort 2>/dev/null || true
+mkdir -p ../sbnext-local-backup-20261202
+cp scripts/run_phase2_acceptance.sh docker-compose.acceptance.yml \
+   src/streambharat/live_pipeline.py ../sbnext-local-backup-20261202/ 2>/dev/null || true
+git stash push -u -m "local phase2 variants 2026-12-02"
+git fetch origin
+git pull --ff-only origin implementation/evaluator-ready-platform
+
+# 1) Build the stack image from the committed Dockerfile.spark and recreate
+#    containers (fixes "Missing workspace dependencies" from a stale image;
+#    named volumes — Kafka/PostgreSQL/Metabase data — are preserved).
+docker compose -p sbnext-accept-20261202 \
+  -f docker-compose.rebuild.yml -f docker-compose.acceptance.yml build
+docker compose -p sbnext-accept-20261202 \
+  -f docker-compose.rebuild.yml -f docker-compose.acceptance.yml up -d --force-recreate
+
+# 2) Static validation inside the workspace container.
+docker compose -p sbnext-accept-20261202 -f docker-compose.rebuild.yml \
+  -f docker-compose.acceptance.yml exec -T workspace python3 -c \
+  'import pyspark, delta, confluent_kafka, psycopg2; print("DEPS OK")'
+docker compose -p sbnext-accept-20261202 -f docker-compose.rebuild.yml \
+  -f docker-compose.acceptance.yml exec -T workspace bash -lc 'python3 -m pytest \
+    tests/test_monitoring.py tests/test_monitoring_writer.py tests/test_live_pipeline.py \
+    tests/test_phase2_acceptance_tools.py tests/test_live_seven_feed.py -q'
+docker compose -p sbnext-accept-20261202 -f docker-compose.rebuild.yml \
+  -f docker-compose.acceptance.yml exec -T workspace \
+  python3 -m streambharat.live_pipeline --print-plan \
+    --delta-root /tmp/plan-check >/dev/null && echo PLAN_OK
+
+# 3) Full deterministic Phase 2 acceptance (preflight, gate, chaos, stop,
+#    resume, reconcile, serve, verify; exits 0 only on a full pass).
+#    PHASE2_REBUILD=1 additionally rebuilds the image and recreates containers.
+bash scripts/run_phase2_acceptance.sh
+# Evidence: logs/phase2_acceptance/<stamp>/<run-id>/ (gate JSONs, producer
+# reports, snapshots, reconciliation, verifier report, acceptance-report.json)
+# Delta root: lake/live_demo/<run-id>/ (never delete; preserve on failure).
+```
+
+Acceptance criteria are unchanged: all 21 queries healthy during live operation, zero failed queries, seven feeds publishing with zero delivery errors, complete Bronze/DLQ/live output contracts, healthy metrics writer, PostgreSQL refresh, checkpoint continuity with advancing commits after resume, and verifier exit code 0.
+
 1. Inspect the actual Spark startup and readiness state for all 21 query objects; do not infer that the pipeline is ready from the driver process being alive.
 2. Find and remove excessive per-query startup/first-batch contention. Review Spark executor allocation, number of simultaneous queries, per-query processing intervals, Kafka partition parallelism, Delta commits, stateful session/ad joins and repeated per-query actions. Do not solve this only by increasing timeouts.
 3. Keep the shared worker allocation within the observed 2-core/2-GiB budget. Confirm the driver can reach worker resources and that the serving process's local[1] mode is applied as intended.
@@ -260,6 +337,14 @@ The branch implementation/evaluator-ready-platform was created on GitHub from ma
 2. Preserve the current working tree with a named stash if there are uncommitted/untracked changes.
 3. Fetch the remote branch, rebase the local branch onto it, then restore the stash and resolve any README/doc conflicts carefully.
 4. Review the complete diff, run tests and commit/push the source-code changes separately. Do not stage ignored data or local runtime output.
+
+### 7.1 Reconciliation performed (2 December continuation session)
+
+- `git ls-remote origin` confirmed `implementation/evaluator-ready-platform` = `85e0ebf` (same commit as this checkout's base) and `main` = `9b6a592`. No `arena/*` branch existed remotely before this session.
+- The sandbox checkout of `arena/6664dc2f-streambharat-next` (base `85e0ebf`) had a **clean worktree**: none of the Section 3F "local changes" (run_phase2_acceptance.sh, the local live_pipeline.py, the monitoring batching patch, the stop-timeout and idempotent-signal patches) were present in the remote or in this checkout. They exist only in the user's local Windows worktree.
+- Because that local state is not visible from here, the consolidated Phase 2 stabilization was re-implemented from the committed building blocks and committed on `arena/6664dc2f-streambharat-next` (see Section 3F, "Committed re-implementation"). The committed `monitoring.py` on the remote tip was also found corrupted (duplicated `close()` definition, no writer thread); the rewrite fixes it.
+- **Sync guidance for the user's Windows worktree:** the committed re-implementation and the local uncommitted patches solve the same problems with different code. Do not merge both blindly. Recommended: keep the local worktree's runtime evidence (logs, checkpoints, Delta roots) untouched; fetch this branch; when adopting it, let the committed `src/streambharat/monitoring.py`, `src/streambharat/live_pipeline.py`, `scripts/run_phase2_acceptance.sh`, `scripts/phase2_tools.py`, `scripts/verify_phase2_acceptance.py`, `scripts/stop_live_demo.sh`, `docker-compose.acceptance.yml` and the producer fix supersede the local variants, and re-run the P0 validation sequence above. Any behavioral difference the local version had (e.g. its exact 21-query composition or trigger values) should be reconciled explicitly against the committed `--print-plan` output before the acceptance run.
+- **Observed host state (2 December, after the first P0 attempt):** the host worktree was on `implementation/evaluator-ready-platform` with an **unmerged `README.md`** (a blocked `git commit`), local-only variants of `scripts/run_phase2_acceptance.sh` / `docker-compose.acceptance.yml` (its output differs from the committed launcher), and a **stale workspace image** ("Missing workspace dependencies: pyspark, delta, confluent_kafka, psycopg2"). Host Python 3.12 has no pytest/pyspark — all Python validation must run inside the workspace container. Recovery + build + verify sequence is the P0 block in Section 5; the Arena branch was merged into `implementation/evaluator-ready-platform` via pull request so a plain `git pull --ff-only` brings the full implementation onto the host.
 
 ## 8. Authoritative run paths
 
