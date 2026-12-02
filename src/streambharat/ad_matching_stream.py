@@ -115,6 +115,87 @@ def _merge_delivery(batch_df, batch_id, output_path):
         batch.write.format("delta").mode("append").save(output_path)
 
 
+def _join_condition(lateness_minutes: int):
+    if lateness_minutes < 0:
+        raise ValueError("lateness_minutes cannot be negative")
+    time_bound = F.expr(
+        f"b.break_ts + INTERVAL {lateness_minutes} MINUTES + INTERVAL 30 SECONDS"
+    )
+    return (
+        (F.col("b.impression_id") == F.col("i.impression_id"))
+        & (F.col("b.user_id") == F.col("i.user_id"))
+        & (F.col("b.content_id") == F.col("i.content_id"))
+        & (F.col("i.impression_end_ts") >= F.col("b.break_ts"))
+        & (F.col("i.impression_end_ts") <= time_bound)
+    )
+
+
+def build_matched_delivery(breaks, impressions, lateness_minutes: int = 15):
+    """Q10 delivered/unfilled break frame from the two watermarked streams."""
+    condition = _join_condition(lateness_minutes)
+    return (
+        breaks.alias("b").join(impressions.alias("i"), condition, "leftOuter")
+        .select(
+            F.coalesce(
+                F.col("i.impression_id"),
+                F.concat(F.lit("BREAK:"), F.col("b.break_id")),
+            ).alias("delivery_id"),
+            F.col("b.break_id").alias("break_id"),
+            F.col("i.impression_id").alias("impression_id"),
+            F.col("i.campaign_id").alias("campaign_id"),
+            F.col("b.user_id").alias("user_id"),
+            F.coalesce(F.col("i.profile_id"), F.col("b.profile_id")).alias("profile_id"),
+            F.col("b.content_id").alias("content_id"),
+            F.col("b.filled").alias("break_filled"),
+            F.col("b.break_ts").alias("break_ts"),
+            F.col("i.ad_break_ts").alias("ad_break_ts"),
+            F.col("i.impression_end_ts").alias("impression_end_ts"),
+            F.col("i.duration_sec").alias("duration_sec"),
+            F.col("i.completed").alias("completed"),
+            F.col("i.cpm_inr").alias("cpm_inr"),
+            F.when(F.col("i.impression_id").isNotNull(), F.lit("DELIVERED"))
+             .when(F.coalesce(F.col("b.filled"), F.lit(0)) == 0, F.lit("UNFILLED_BREAK"))
+             .otherwise(F.lit("FILLED_WITHOUT_IMPRESSION")).alias("delivery_status"),
+            F.to_date("b.break_ts").alias("activity_date"),
+            F.col("b.break_partition").alias("break_partition"),
+            F.col("b.break_offset").alias("break_offset"),
+            F.col("i.impression_partition").alias("impression_partition"),
+            F.col("i.impression_offset").alias("impression_offset"),
+        )
+    )
+
+
+def build_orphan_impressions(breaks, impressions, lateness_minutes: int = 15):
+    """Impressions with no matching break inside the lateness horizon."""
+    condition = _join_condition(lateness_minutes)
+    return (
+        impressions.alias("i").join(breaks.alias("b"), condition, "leftOuter")
+        .filter(F.col("b.break_id").isNull())
+        .select(
+            F.concat(F.lit("IMPRESSION:"), F.col("i.impression_id")).alias("delivery_id"),
+            F.lit(None).cast("string").alias("break_id"),
+            F.col("i.impression_id").alias("impression_id"),
+            F.col("i.campaign_id").alias("campaign_id"),
+            F.col("i.user_id").alias("user_id"),
+            F.col("i.profile_id").alias("profile_id"),
+            F.col("i.content_id").alias("content_id"),
+            F.lit(None).cast("int").alias("break_filled"),
+            F.lit(None).cast("timestamp").alias("break_ts"),
+            F.col("i.ad_break_ts").alias("ad_break_ts"),
+            F.col("i.impression_end_ts").alias("impression_end_ts"),
+            F.col("i.duration_sec").alias("duration_sec"),
+            F.col("i.completed").alias("completed"),
+            F.col("i.cpm_inr").alias("cpm_inr"),
+            F.lit("ORPHAN_IMPRESSION").alias("delivery_status"),
+            F.to_date("i.ad_break_ts").alias("activity_date"),
+            F.lit(None).cast("int").alias("break_partition"),
+            F.lit(None).cast("long").alias("break_offset"),
+            F.col("i.impression_partition").alias("impression_partition"),
+            F.col("i.impression_offset").alias("impression_offset"),
+        )
+    )
+
+
 def run_ad_matching_stream(
     bootstrap_servers=None,
     breaks_topic="ott.ads.breaks",
@@ -145,47 +226,7 @@ def run_ad_matching_stream(
         impressions = read_impression_stream(
             spark, bootstrap_servers, impressions_topic, starting_offsets, watermark
         )
-        time_bound = F.expr(
-            f"b.break_ts + INTERVAL {lateness_minutes} MINUTES + INTERVAL 30 SECONDS"
-        )
-        condition = (
-            (F.col("b.impression_id") == F.col("i.impression_id"))
-            & (F.col("b.user_id") == F.col("i.user_id"))
-            & (F.col("b.content_id") == F.col("i.content_id"))
-            & (F.col("i.impression_end_ts") >= F.col("b.break_ts"))
-            & (F.col("i.impression_end_ts") <= time_bound)
-        )
-
-        matched = (
-            breaks.alias("b").join(impressions.alias("i"), condition, "leftOuter")
-            .select(
-                F.coalesce(
-                    F.col("i.impression_id"),
-                    F.concat(F.lit("BREAK:"), F.col("b.break_id")),
-                ).alias("delivery_id"),
-                F.col("b.break_id").alias("break_id"),
-                F.col("i.impression_id").alias("impression_id"),
-                F.col("i.campaign_id").alias("campaign_id"),
-                F.col("b.user_id").alias("user_id"),
-                F.coalesce(F.col("i.profile_id"), F.col("b.profile_id")).alias("profile_id"),
-                F.col("b.content_id").alias("content_id"),
-                F.col("b.filled").alias("break_filled"),
-                F.col("b.break_ts").alias("break_ts"),
-                F.col("i.ad_break_ts").alias("ad_break_ts"),
-                F.col("i.impression_end_ts").alias("impression_end_ts"),
-                F.col("i.duration_sec").alias("duration_sec"),
-                F.col("i.completed").alias("completed"),
-                F.col("i.cpm_inr").alias("cpm_inr"),
-                F.when(F.col("i.impression_id").isNotNull(), F.lit("DELIVERED"))
-                 .when(F.coalesce(F.col("b.filled"), F.lit(0)) == 0, F.lit("UNFILLED_BREAK"))
-                 .otherwise(F.lit("FILLED_WITHOUT_IMPRESSION")).alias("delivery_status"),
-                F.to_date("b.break_ts").alias("activity_date"),
-                F.col("b.break_partition").alias("break_partition"),
-                F.col("b.break_offset").alias("break_offset"),
-                F.col("i.impression_partition").alias("impression_partition"),
-                F.col("i.impression_offset").alias("impression_offset"),
-            )
-        )
+        matched = build_matched_delivery(breaks, impressions, lateness_minutes)
         matched_query = (
             matched.writeStream.outputMode("append")
             .foreachBatch(lambda frame, batch_id: _merge_delivery(frame, batch_id, matched_path))
@@ -195,32 +236,7 @@ def run_ad_matching_stream(
         )
         queries.append(matched_query)
 
-        orphan = (
-            impressions.alias("i").join(breaks.alias("b"), condition, "leftOuter")
-            .filter(F.col("b.break_id").isNull())
-            .select(
-                F.concat(F.lit("IMPRESSION:"), F.col("i.impression_id")).alias("delivery_id"),
-                F.lit(None).cast("string").alias("break_id"),
-                F.col("i.impression_id").alias("impression_id"),
-                F.col("i.campaign_id").alias("campaign_id"),
-                F.col("i.user_id").alias("user_id"),
-                F.col("i.profile_id").alias("profile_id"),
-                F.col("i.content_id").alias("content_id"),
-                F.lit(None).cast("int").alias("break_filled"),
-                F.lit(None).cast("timestamp").alias("break_ts"),
-                F.col("i.ad_break_ts").alias("ad_break_ts"),
-                F.col("i.impression_end_ts").alias("impression_end_ts"),
-                F.col("i.duration_sec").alias("duration_sec"),
-                F.col("i.completed").alias("completed"),
-                F.col("i.cpm_inr").alias("cpm_inr"),
-                F.lit("ORPHAN_IMPRESSION").alias("delivery_status"),
-                F.to_date("i.ad_break_ts").alias("activity_date"),
-                F.lit(None).cast("int").alias("break_partition"),
-                F.lit(None).cast("long").alias("break_offset"),
-                F.col("i.impression_partition").alias("impression_partition"),
-                F.col("i.impression_offset").alias("impression_offset"),
-            )
-        )
+        orphan = build_orphan_impressions(breaks, impressions, lateness_minutes)
         orphan_query = (
             orphan.writeStream.outputMode("append")
             .foreachBatch(lambda frame, batch_id: _merge_delivery(frame, batch_id, orphan_path))

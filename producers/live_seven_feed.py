@@ -56,6 +56,7 @@ class LiveEventGenerator:
         self.disruption_rate = disruption_rate
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.sequence: Counter[str] = Counter()
+        self.anomalies: Counter[str] = Counter()
         self.pending_impressions: list[dict[str, Any]] = []
 
     def _id(self, feed: str, prefix: str) -> str:
@@ -171,22 +172,27 @@ class LiveEventGenerator:
             anomaly = None
             if self.disruption_rate and self.rng.random() < self.disruption_rate:
                 anomaly = self.rng.choice(["duplicate", "late", "malformed"])
-                if anomaly == "duplicate":
-                    rows.append((feed, key, dict(event)))
-                elif anomaly == "late":
+                if anomaly == "late":
                     ts_key = next((k for k in ("server_ts", "event_ts", "settled_ts", "ts", "break_ts", "ad_break_ts") if k in event), None)
                     if ts_key:
                         late = datetime.fromisoformat(event[ts_key]) - timedelta(minutes=self.rng.randint(3, 20))
                         event[ts_key] = late.isoformat(timespec="milliseconds")
-                else:
+                elif anomaly == "malformed":
                     if feed == "player": event["server_ts"] = "not-a-timestamp"
                     elif feed == "subscriptions": event.pop("event_ts", None)
                     elif feed == "settlements": event["amount_inr"] = "NaN"
                     elif feed == "ratings": event["rating"] = 9
                     elif feed == "impressions": event["duration_sec"] = -1
                     else: event["__malformed__"] = True
-            if not (self.disruption_rate and anomaly == "duplicate"):
-                rows.append((feed, key, event))
+            rows.append((feed, key, event))
+            if anomaly == "duplicate":
+                # Publish the identical business event twice (same event_id and
+                # key) so downstream deduplication is genuinely exercised. The
+                # historical variant appended the copy but suppressed the
+                # original, which emitted the event only once.
+                rows.append((feed, key, dict(event)))
+            if anomaly:
+                self.anomalies[anomaly] += 1
         return rows
 
 
@@ -295,6 +301,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "configured_events_per_second": rate, "published_events": sequence,
         "by_feed": dict(counts), "duration_seconds": round(time.monotonic() - started, 3),
         "delivery_errors": failures,
+        "anomalies": dict(generator.anomalies),
+        "disruption_rate": args.disruption_rate if args.profile == "disruption" else 0.0,
     }
 
 

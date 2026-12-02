@@ -6,8 +6,11 @@ INSERT ... ON CONFLICT. A failed stage load never truncates the production table
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import re
+import signal
+import threading
 import uuid
 
 import psycopg2
@@ -15,6 +18,8 @@ from pyspark.sql import DataFrame, functions as F
 from delta.tables import DeltaTable
 
 from streambharat.spark_session import create_spark
+
+LOG = logging.getLogger("streambharat.serve_postgres")
 
 TABLES = {
     "watch_time_daily": {
@@ -244,11 +249,37 @@ def upsert_dataframe(
         conn.close()
 
 
-def run_serving(date_arg: str | None = None):
-    spark = create_spark(
-        "StreamBharat-Postgres-Serving",
-        extra_packages=["org.postgresql:postgresql:42.7.4"],
-    )
+def resolve_table_path(config_path: str, delta_root: str | None) -> str:
+    """Map a canonical lake/... table path under a run-scoped Delta root.
+
+    Phase 2 live acceptance keeps every output isolated under its run root
+    (e.g. lake/live_demo/phase2-...). Unset delta_root preserves the historical
+    shared-lake behavior exactly.
+    """
+    if not delta_root:
+        return config_path
+    relative = config_path[len("lake/"):] if config_path.startswith("lake/") else config_path
+    return os.path.join(delta_root, relative)
+
+
+def run_serving(
+    date_arg: str | None = None,
+    delta_root: str | None = None,
+    stop_event: threading.Event | None = None,
+    spark=None,
+) -> dict:
+    """Run one serving pass; returns {"served": [...], "skipped": [...]}.
+
+    When ``spark`` is supplied (continuous mode), the caller owns the session
+    lifecycle and it is NOT stopped here; otherwise a session is created and
+    stopped per pass (historical behavior).
+    """
+    owns_spark = spark is None
+    if owns_spark:
+        spark = create_spark(
+            "StreamBharat-Postgres-Serving",
+            extra_packages=["org.postgresql:postgresql:42.7.4"],
+        )
     postgres_host = os.getenv("POSTGRES_HOST", "localhost")
     postgres_port = int(os.getenv("POSTGRES_PORT", "5432"))
     postgres_db = os.getenv("POSTGRES_DB", "ottdw")
@@ -267,11 +298,17 @@ def run_serving(date_arg: str | None = None):
         "user": jdbc_properties["user"],
         "password": jdbc_properties["password"],
     }
+    served: list[str] = []
+    skipped: list[str] = []
     try:
         for table, config in TABLES.items():
-            path = config["path"]
+            if stop_event is not None and stop_event.is_set():
+                LOG.info("Serving pass interrupted by stop request before %s", table)
+                break
+            path = resolve_table_path(config["path"], delta_root)
             if not DeltaTable.isDeltaTable(spark, path):
                 print(f"Skipping {table}; Delta path is not available: {path}")
+                skipped.append(table)
                 continue
             df = spark.read.format("delta").load(path)
             if date_arg:
@@ -289,15 +326,101 @@ def run_serving(date_arg: str | None = None):
             upsert_dataframe(
                 df, table, config, jdbc_url, jdbc_properties, pg_config, date_arg
             )
+            served.append(table)
     finally:
-        spark.stop()
+        if owns_spark:
+            spark.stop()
+    return {"served": served, "skipped": skipped}
+
+
+def install_serving_signal_handlers(stop_event: threading.Event) -> None:
+    """Idempotent termination handling for continuous serving.
+
+    A repeated SIGTERM/SIGINT never raises KeyboardInterrupt during cleanup;
+    the loop simply observes the already-set stop event and exits deterministically.
+    """
+
+    def handler(signum, _frame):
+        if stop_event.is_set():
+            return
+        stop_event.set()
+        LOG.warning("Received signal %s; serving shutdown requested", signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, handler)
+        except ValueError:  # pragma: no cover - non-main thread
+            pass
+
+
+def run_serving_continuous(
+    delta_root: str | None = None,
+    interval_seconds: float = 60.0,
+    date_arg: str | None = None,
+) -> dict:
+    """Continuously refresh PostgreSQL serving until a stop signal arrives."""
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    stop_event = threading.Event()
+    install_serving_signal_handlers(stop_event)
+    spark = create_spark(
+        "StreamBharat-Postgres-Serving",
+        extra_packages=["org.postgresql:postgresql:42.7.4"],
+    )
+    passes = 0
+    consecutive_failures = 0
+    last_summary: dict = {}
+    try:
+        while not stop_event.is_set():
+            try:
+                last_summary = run_serving(
+                    date_arg, delta_root, stop_event, spark=spark
+                )
+                passes += 1
+                consecutive_failures = 0
+                LOG.info(
+                    "Serving pass %d complete: %d tables served, %d skipped",
+                    passes, len(last_summary["served"]), len(last_summary["skipped"]),
+                )
+            except Exception as exc:
+                consecutive_failures += 1
+                LOG.exception(
+                    "Serving pass failed (consecutive failures=%d); retrying next interval: %s",
+                    consecutive_failures, exc,
+                )
+            if stop_event.wait(max(5.0, float(interval_seconds))):
+                break
+    finally:
+        try:
+            spark.stop()
+        except Exception:
+            LOG.exception("serving spark.stop() failed")
+    LOG.info("Continuous serving stopped after %d pass(es)", passes)
+    return {
+        "passes": passes,
+        "consecutive_failures": consecutive_failures,
+        "last_pass": last_summary,
+        "stop_requested": stop_event.is_set(),
+    }
 
 
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--date")
+    p.add_argument("--delta-root", default=os.getenv("SERVING_DELTA_ROOT"),
+                   help="Run-scoped Delta root holding lake/-relative table paths")
+    p.add_argument("--continuous", action="store_true",
+                   help="Refresh serving every --interval-seconds until stopped")
+    p.add_argument("--interval-seconds", type=float, default=60.0)
     a=p.parse_args()
-    run_serving(a.date)
+    if a.continuous:
+        summary = run_serving_continuous(a.delta_root, a.interval_seconds, a.date)
+        if not summary["stop_requested"]:
+            raise SystemExit(1)
+    else:
+        run_serving(a.date, a.delta_root)
 
 if __name__=="__main__":
     main()

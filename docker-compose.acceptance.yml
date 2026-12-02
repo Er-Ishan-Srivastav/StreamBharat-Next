@@ -1,0 +1,38 @@
+# Phase 2 acceptance overlay for the StreamBharat local stack.
+#
+# Usage (from the repository root):
+#   docker compose -p sbnext-accept-20261202 \
+#     -f docker-compose.rebuild.yml -f docker-compose.acceptance.yml up -d
+#
+# The overlay keeps the rebuild topology but makes the acceptance stack
+# self-contained and bounds the worker so the 21-query live pipeline is
+# sized against real, inspectable capacity:
+#   * dedicated acceptance network name (volumes stay project-prefixed via -p)
+#   * explicit worker container resource ceiling (advertised capacity stays
+#     2 cores / 2 GiB via the worker command in docker-compose.rebuild.yml)
+#   * workspace defaults for standalone-cluster executor sizing: one 2-core
+#     executor (1500m heap + 384m overhead) fits the advertised 2,048 MiB,
+#     which the historical 1-core-executor default request could not.
+#
+# Container recreation note: applying this overlay recreates service
+# containers (the network name changes). All named volumes (kafka-data,
+# postgres-data, metabase-data) are preserved; no accepted Phase 1/Phase 2
+# data, checkpoints or logs are touched.
+services:
+  spark-worker:
+    deploy:
+      resources:
+        limits:
+          cpus: "3.0"
+          memory: 4096m
+
+  workspace:
+    environment:
+      SPARK_EXECUTOR_CORES: "2"
+      SPARK_CORES_MAX: "2"
+      SPARK_EXECUTOR_MEMORY: "1500m"
+      SPARK_SHUFFLE_PARTITIONS: "2"
+
+networks:
+  default:
+    name: sbnext-accept-network
